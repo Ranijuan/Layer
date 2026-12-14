@@ -1,0 +1,10 @@
+[package]
+name = "teto-suite"
+version = "0.3.0"
+edition = "2021"
+
+[dependencies]
+chrono = "0.4"
+eframe = "0.29"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+serde_json = "1"
