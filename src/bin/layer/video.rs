@@ -31,6 +31,35 @@ pub struct Player {
     paused: bool,
 }
 
+#[cfg(unix)]
+fn suspend(child: &std::process::Child, paused: bool) -> bool {
+    let signal = if paused { "-STOP" } else { "-CONT" };
+    std::process::Command::new("kill")
+        .arg(signal)
+        .arg(child.id().to_string())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+#[cfg(windows)]
+fn suspend(child: &std::process::Child, paused: bool) -> bool {
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtSuspendProcess(process: RawHandle) -> i32;
+        fn NtResumeProcess(process: RawHandle) -> i32;
+    }
+    // SAFETY: el handle sigue válido mientras exista `child`.
+    let status = unsafe {
+        if paused {
+            NtSuspendProcess(child.as_raw_handle())
+        } else {
+            NtResumeProcess(child.as_raw_handle())
+        }
+    };
+    status >= 0
+}
+
 impl Default for Player {
     fn default() -> Self {
         Self {
@@ -118,7 +147,6 @@ impl Player {
         self.started_at.elapsed() < std::time::Duration::from_millis(500)
     }
 
-    #[cfg(unix)]
     pub fn set_paused(&mut self, paused: bool) {
         if self.paused == paused {
             return;
@@ -134,20 +162,11 @@ impl Player {
             return;
         }
         if let Some(child) = &self.child {
-            let signal = if paused { "-STOP" } else { "-CONT" };
-            if std::process::Command::new("kill")
-                .arg(signal)
-                .arg(child.id().to_string())
-                .status()
-                .is_ok_and(|s| s.success())
-            {
+            if suspend(child, paused) {
                 self.paused = paused;
             }
         }
     }
-
-    #[cfg(not(unix))]
-    pub fn set_paused(&mut self, _paused: bool) {}
 
     pub fn paint(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
         self.paint_inner(ui, rect, false);

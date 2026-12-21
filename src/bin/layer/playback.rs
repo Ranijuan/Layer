@@ -1,58 +1,95 @@
 use super::*;
 use std::io::{BufRead, BufReader, Read, Write};
 
-pub(super) struct IpcStream(
-    #[cfg(unix)] std::os::unix::net::UnixStream,
-    #[cfg(windows)] fs::File,
-);
+#[cfg(unix)]
+pub(super) struct IpcStream(std::os::unix::net::UnixStream);
 
+#[cfg(unix)]
 impl IpcStream {
     pub fn connect(path: &Path) -> std::io::Result<Self> {
-        #[cfg(unix)]
-        {
-            std::os::unix::net::UnixStream::connect(path).map(Self)
-        }
-        #[cfg(windows)]
-        {
-            fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(path)
-                .map(Self)
-        }
+        std::os::unix::net::UnixStream::connect(path).map(Self)
     }
-
     pub fn try_clone(&self) -> std::io::Result<Self> {
         self.0.try_clone().map(Self)
     }
-
     pub fn set_read_timeout(&self, dur: Option<Duration>) -> std::io::Result<()> {
-        #[cfg(unix)]
-        {
-            self.0.set_read_timeout(dur)
-        }
-        #[cfg(windows)]
-        {
-            let _ = dur;
-            Ok(())
-        }
+        self.0.set_read_timeout(dur)
     }
-
     pub fn set_write_timeout(&self, dur: Option<Duration>) -> std::io::Result<()> {
-        #[cfg(unix)]
-        {
-            self.0.set_write_timeout(dur)
-        }
-        #[cfg(windows)]
-        {
-            let _ = dur;
-            Ok(())
-        }
+        self.0.set_write_timeout(dur)
     }
 }
 
+#[cfg(unix)]
 impl Read for IpcStream {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+/// Named pipe de Windows. Una lectura bloqueada frenaría las escrituras del
+/// mismo canal, así que solo se lee cuando ya hay datos.
+#[cfg(windows)]
+pub(super) struct IpcStream(fs::File, std::cell::Cell<Option<Duration>>);
+
+#[cfg(windows)]
+impl IpcStream {
+    pub fn connect(path: &Path) -> std::io::Result<Self> {
+        let file = fs::OpenOptions::new().read(true).write(true).open(path)?;
+        Ok(Self(file, Default::default()))
+    }
+    pub fn try_clone(&self) -> std::io::Result<Self> {
+        Ok(Self(self.0.try_clone()?, self.1.clone()))
+    }
+    pub fn set_read_timeout(&self, dur: Option<Duration>) -> std::io::Result<()> {
+        self.1.set(dur);
+        Ok(())
+    }
+    pub fn set_write_timeout(&self, _dur: Option<Duration>) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn available(&self) -> std::io::Result<u32> {
+        use std::os::windows::io::{AsRawHandle, RawHandle};
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn PeekNamedPipe(
+                pipe: RawHandle,
+                buffer: *mut u8,
+                size: u32,
+                read: *mut u32,
+                available: *mut u32,
+                left: *mut u32,
+            ) -> i32;
+        }
+        let mut available = 0;
+        // SAFETY: handle abierto; solo se escribe en `available`.
+        let ok = unsafe {
+            PeekNamedPipe(
+                self.0.as_raw_handle(),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut available,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(available)
+    }
+}
+
+#[cfg(windows)]
+impl Read for IpcStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let start = Instant::now();
+        while self.available()? == 0 {
+            if self.1.get().is_some_and(|limit| start.elapsed() >= limit) {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         self.0.read(buf)
     }
 }

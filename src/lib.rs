@@ -40,7 +40,7 @@ fn music_dir_from(custom: Option<String>) -> PathBuf {
         Some("~") => home(),
         Some(path) if path.starts_with("~/") => home().join(&path[2..]),
         Some(path) => PathBuf::from(path),
-        None => home().join("Music/Layer"),
+        None => home().join("Music").join("Layer"),
     }
 }
 
@@ -86,6 +86,18 @@ pub fn conf_dir() -> PathBuf {
     }
 }
 
+/// Carpeta de cachés (portadas, letras, artistas).
+pub fn cache_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        conf_dir().join("cache")
+    }
+    #[cfg(not(windows))]
+    {
+        home().join(".cache/layer")
+    }
+}
+
 /// Busca una herramienta externa primero junto al ejecutable (carpeta `bin/` o raíz)
 /// para soportar paquetes portables sin instalación, y si no existe cae a `PATH`.
 pub fn tool_path(name: &str) -> PathBuf {
@@ -115,6 +127,10 @@ pub fn tool_command(name: &str) -> Command {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
+        // Sin esto, yt-dlp daña tildes y japonés en Windows.
+        if name == "yt-dlp" {
+            cmd.args(["--encoding", "utf-8"]);
+        }
     }
     cmd
 }
@@ -557,11 +573,11 @@ pub fn spotify_download(url: &str, mut on_line: impl FnMut(String)) -> bool {
     let dir = music_dir();
     let _ = fs::create_dir_all(&dir);
     let out = format!("{}/{{artists}} - {{title}}", dir.display());
-    let spotdl = format!(
-        "{}/.local/bin/spotdl",
-        std::env::var("HOME").unwrap_or_default()
-    );
-    let child = Command::new(&spotdl)
+    #[cfg(windows)]
+    let mut spotdl = tool_command("spotdl");
+    #[cfg(not(windows))]
+    let mut spotdl = Command::new(home().join(".local/bin/spotdl"));
+    let child = spotdl
         .args([
             "download",
             url,

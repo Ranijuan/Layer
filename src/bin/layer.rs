@@ -1,3 +1,4 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 use eframe::egui;
 use serde_json::Value;
 use std::{
@@ -143,12 +144,30 @@ fn configure_fonts(ctx: &egui::Context) {
         egui::FontFamily::Name("strong".into()),
         vec!["inter-semibold".into(), "inter".into()],
     );
-    if let Ok(font) = fs::read("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc") {
+    // Fuentes del sistema para japonés, coreano y chino.
+    #[cfg(windows)]
+    let system_fonts: Vec<PathBuf> = {
+        let dir = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into()))
+            .join("Fonts");
+        ["msgothic.ttc", "malgun.ttf", "msyh.ttc"]
+            .iter()
+            .map(|name| dir.join(name))
+            .collect()
+    };
+    #[cfg(not(windows))]
+    let system_fonts = vec![PathBuf::from(
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    )];
+    for (index, path) in system_fonts.iter().enumerate() {
+        let Ok(font) = fs::read(path) else {
+            continue;
+        };
+        let name = format!("cjk-{index}");
         definitions
             .font_data
-            .insert("noto-cjk".into(), egui::FontData::from_owned(font));
+            .insert(name.clone(), egui::FontData::from_owned(font));
         for fonts in definitions.families.values_mut() {
-            fonts.push("noto-cjk".into());
+            fonts.push(name.clone());
         }
     }
     ctx.set_fonts(definitions);
@@ -223,7 +242,7 @@ fn clean_artist_query(title: &str) -> String {
 }
 
 fn artist_cache_path() -> PathBuf {
-    home().join(".cache/layer/artistas.json")
+    layer::cache_dir().join("artistas.json")
 }
 
 fn load_artist_cache() -> HashMap<String, String> {
@@ -420,7 +439,7 @@ fn path_key(path: &Path) -> String {
 }
 
 fn covers_dir() -> PathBuf {
-    home().join(".cache/layer/covers")
+    layer::cache_dir().join("covers")
 }
 
 fn thumb_path(path: &Path) -> PathBuf {
@@ -439,14 +458,12 @@ fn artist_pic_path(artist: &str) -> PathBuf {
     } else {
         key
     };
-    home()
-        .join(".cache/layer/artistas")
+    layer::cache_dir().join("artistas")
         .join(format!("{key}.jpg"))
 }
 
 fn artist_legacy_pic_path(artist: &str) -> PathBuf {
-    home()
-        .join(".cache/layer/artistas")
+    layer::cache_dir().join("artistas")
         .join(format!("{}.jpg", path_key(Path::new(artist))))
 }
 
@@ -752,7 +769,7 @@ struct AlbumEntry {
 }
 
 fn albumes_dir() -> PathBuf {
-    home().join(".cache/layer/albumes")
+    layer::cache_dir().join("albumes")
 }
 
 fn album_key(artist: &str, album: &str) -> String {
@@ -772,7 +789,7 @@ fn album_info_path(artist: &str, album: &str) -> PathBuf {
 }
 
 fn song_albums_path() -> PathBuf {
-    home().join(".cache/layer/albumes_canciones.json")
+    layer::cache_dir().join("albumes_canciones.json")
 }
 
 fn load_song_albums() -> HashMap<String, (String, u64)> {
@@ -1930,7 +1947,11 @@ fn lyrics_resume_retries_network_errors_and_ignores_partial_lines() {
 fn review_library_lyrics(limit: Option<usize>, resume: bool) -> std::io::Result<()> {
     use std::io::Write;
     let songs = list_songs();
-    let report = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("cache-layer/auditoria-letras.jsonl");
+    let report = if cfg!(windows) {
+        layer::cache_dir().join("auditoria-letras.jsonl")
+    } else {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("cache-layer/auditoria-letras.jsonl")
+    };
     fs::create_dir_all(report.parent().unwrap())?;
     let (completed, needs_newline) = if resume {
         match fs::read(&report) {
@@ -1990,7 +2011,53 @@ fn review_library_lyrics(limit: Option<usize>, resume: bool) -> std::io::Result<
     Ok(())
 }
 
+/// En Windows no hay consola: el diagnóstico queda en `layer-log.txt`.
+fn log_line(message: &str) {
+    eprintln!("{message}");
+    #[cfg(windows)]
+    {
+        use std::io::Write;
+        let beside = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join("layer-log.txt")));
+        for path in beside.into_iter().chain([conf_dir().join("layer-log.txt")]) {
+            if let Some(dir) = path.parent() {
+                let _ = fs::create_dir_all(dir);
+            }
+            let file = fs::OpenOptions::new().create(true).append(true).open(path);
+            if let Ok(mut file) = file {
+                if writeln!(file, "{message}").is_ok() {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 fn main() -> eframe::Result<()> {
+    #[cfg(windows)]
+    std::panic::set_hook(Box::new(|info| log_line(&format!("Fallo: {info}"))));
+    log_line(concat!("Layer ", env!("CARGO_PKG_VERSION"), " iniciando"));
+    let result = run();
+    if let Err(error) = &result {
+        log_line(&format!("No se pudo abrir la ventana: {error}"));
+    }
+    result
+}
+
+/// DirectX en Windows: funciona también sin OpenGL, por ejemplo en máquinas virtuales.
+fn renderer() -> eframe::Renderer {
+    #[cfg(windows)]
+    {
+        eframe::Renderer::Wgpu
+    }
+    #[cfg(not(windows))]
+    {
+        eframe::Renderer::Glow
+    }
+}
+
+fn run() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if let Some(index) = args.iter().position(|a| a == "--revisar-letras") {
         std::env::set_var("LAYER_BATCH_LETRAS", "1");
@@ -2007,6 +2074,7 @@ fn main() -> eframe::Result<()> {
             // En Wayland el último SwapBuffers con VSync puede esperar un
             // frame callback que ya no llegará tras cerrar la superficie.
             // La interfaz programa sus repintados; no necesita bloquear EGL.
+            renderer: renderer(),
             vsync: false,
             viewport: egui::ViewportBuilder::default()
                 .with_inner_size([700.0, 780.0])
@@ -2035,7 +2103,7 @@ fn main() -> eframe::Result<()> {
     if lock.as_ref().is_some_and(|f| f.try_lock().is_err())
         || playback::IpcStream::connect(&mpv_socket()).is_ok()
     {
-        eprintln!("Layer ya está abierto.");
+        log_line("Layer ya está abierto.");
         if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
             let _ = Command::new("hyprctl")
                 .args(["dispatch", "hl.dsp.focus({window=\"class:^(layer)$\"})"])
@@ -2044,6 +2112,7 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     let options = eframe::NativeOptions {
+        renderer: renderer(),
         vsync: false,
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1240.0, 820.0])

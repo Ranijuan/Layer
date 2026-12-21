@@ -245,8 +245,7 @@ pub(super) fn load(path: Option<&Path>, now: &str, offline: bool, force: bool) -
         norm(&track.title),
         track.duration.round()
     );
-    let cache = home()
-        .join(".cache/layer/letras")
+    let cache = layer::cache_dir().join("letras")
         .join(format!("{}.json", path_key(Path::new(&key))));
     if !force {
         if let Some(v) = fs::read_to_string(&cache)

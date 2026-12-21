@@ -867,7 +867,9 @@ impl Player {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Tu música descargada").size(22.0));
             if ui.button("Abrir carpeta").clicked() {
-                let mut c = Command::new("xdg-open");
+                let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
+                let mut c = Command::new(opener);
+                let _ = fs::create_dir_all(music_dir());
                 c.arg(music_dir());
                 spawn_detached(c);
             }

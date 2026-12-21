@@ -45,6 +45,8 @@ No necesitas instalar `mpv`, `ffmpeg` ni `yt-dlp` por separado: el paquete porta
 
 La biblioteca predeterminada es `%USERPROFILE%\Music\Layer`; se puede cambiar definiendo `LAYER_MUSIC_DIR`.
 
+Si algo falla, revisa `layer-log.txt` junto a `layer.exe`.
+
 ## Escuchar y guardar música
 
 1. Escribe en el buscador para filtrar tu biblioteca local. Pulsa **En línea** para enviar la búsqueda a YouTube. Si abres primero **En línea**, escribe el nombre y pulsa **Enter** o **Buscar**.
