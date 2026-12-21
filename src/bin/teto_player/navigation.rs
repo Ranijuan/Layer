@@ -1,0 +1,397 @@
+//! Navegación principal y búsqueda de la biblioteca local.
+use super::*;
+use egui::{pos2, vec2, Color32, Pos2, Rect, Sense, Stroke, Ui};
+
+#[derive(Clone, Copy)]
+enum Symbol {
+    Home,
+    Library,
+    Download,
+    Artist,
+    Album,
+    Playlist,
+    Search,
+    Add,
+    Clear,
+}
+
+fn symbol(p: &egui::Painter, c: Pos2, kind: Symbol, color: Color32) {
+    let stroke = Stroke::new(1.8_f32, color);
+    let point = |(x, y)| c + vec2(x, y);
+    let line = |points: &[(f32, f32)]| {
+        p.add(egui::Shape::line(
+            points.iter().copied().map(point).collect(),
+            stroke,
+        ));
+    };
+    match kind {
+        Symbol::Home => line(&[
+            (-8., -2.),
+            (0., -9.),
+            (8., -2.),
+            (8., 8.),
+            (3., 8.),
+            (3., 1.),
+            (-3., 1.),
+            (-3., 8.),
+            (-8., 8.),
+            (-8., -2.),
+        ]),
+        Symbol::Library => {
+            for x in [-8., -3.] {
+                line(&[(x, -8.), (x, 8.)]);
+            }
+            line(&[(2., -7.), (8., 8.)]);
+        }
+        Symbol::Download => {
+            line(&[(0., -9.), (0., 3.)]);
+            line(&[(-5., -2.), (0., 3.), (5., -2.)]);
+            line(&[(-8., 4.), (-8., 8.), (8., 8.), (8., 4.)]);
+        }
+        Symbol::Artist => {
+            p.circle_stroke(c - vec2(0., 4.), 4.0, stroke);
+            line(&[
+                (-8., 8.),
+                (-8., 6.),
+                (-6., 3.),
+                (-3., 2.),
+                (3., 2.),
+                (6., 3.),
+                (8., 6.),
+                (8., 8.),
+            ]);
+        }
+        Symbol::Album => {
+            p.circle_stroke(c, 8.5, stroke);
+            p.circle_stroke(c, 2.4, stroke);
+        }
+        Symbol::Playlist => {
+            for y in [-6., 0., 6.] {
+                line(&[(-8., y), (if y > 0. { 0. } else { 7. }, y)]);
+            }
+            p.circle_filled(c + vec2(6., 6.), 2.5, color);
+        }
+        Symbol::Search => {
+            p.circle_stroke(c - vec2(1.5, 1.5), 6.0, stroke);
+            line(&[(3., 3.), (8., 8.)]);
+        }
+        Symbol::Add => {
+            line(&[(-7., 0.), (7., 0.)]);
+            line(&[(0., -7.), (0., 7.)]);
+        }
+        Symbol::Clear => {
+            line(&[(-5., -5.), (5., 5.)]);
+            line(&[(-5., 5.), (5., -5.)]);
+        }
+    }
+}
+
+fn brand(ui: &mut Ui, compact: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.), Sense::click());
+    let c = if compact {
+        rect.center()
+    } else {
+        rect.left_center() + vec2(28., 0.)
+    };
+    let p = ui.painter();
+    for (y, mix) in [(8., 0.55), (0., 0.25), (-8., 0.)] {
+        let mid = c + vec2(0., y);
+        p.add(egui::Shape::convex_polygon(
+            vec![
+                mid - vec2(17., 0.),
+                mid - vec2(0., 8.),
+                mid + vec2(17., 0.),
+                mid + vec2(0., 8.),
+            ],
+            accent().lerp_to_gamma(colors().ink, mix),
+            Stroke::NONE,
+        ));
+    }
+    if !compact {
+        p.text(
+            c + vec2(28., -1.),
+            egui::Align2::LEFT_CENTER,
+            "Layer",
+            semibold(27.),
+            colors().ink,
+        );
+        let arrow = rect.right_center() - vec2(12., 0.);
+        p.add(egui::Shape::line(
+            vec![
+                arrow + vec2(2., -5.),
+                arrow - vec2(3., 0.),
+                arrow + vec2(2., 5.),
+            ],
+            Stroke::new(1.6_f32, colors().muted),
+        ));
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(if compact {
+            "Expandir barra lateral"
+        } else {
+            "Compactar barra lateral"
+        })
+        .clicked()
+}
+
+fn nav_item(ui: &mut Ui, label: &str, icon: Option<Symbol>, active: bool) -> bool {
+    let p = colors();
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 42.), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let painter = ui.painter();
+    let hover = ui
+        .ctx()
+        .animate_bool_with_time(response.id, response.hovered(), 0.13);
+    let surface = if active {
+        p.white
+            .lerp_to_gamma(p.yellow, if p.dark { 0.23 } else { 0.30 })
+    } else {
+        p.white
+    };
+    painter.rect_filled(rect, 11., surface.lerp_to_gamma(p.ink, hover * 0.06));
+    if active {
+        painter.rect_filled(
+            Rect::from_center_size(rect.left_center() + vec2(2., 0.), vec2(3., 19.)),
+            1.5,
+            p.yellow,
+        );
+    }
+    let compact = rect.width() < 90.;
+    let center = if compact {
+        rect.center()
+    } else {
+        rect.left_center() + vec2(23., 0.)
+    };
+    let fg = if active || response.hovered() {
+        p.ink
+    } else {
+        p.body
+    };
+    if let Some(kind) = icon {
+        symbol(painter, center, kind, fg);
+    } else {
+        painter.text(
+            center,
+            egui::Align2::CENTER_CENTER,
+            "♥",
+            egui::FontId::proportional(21.),
+            if p.dark {
+                Color32::from_rgb(255, 134, 164)
+            } else {
+                Color32::from_rgb(199, 44, 91)
+            },
+        );
+    }
+    if compact {
+        return response.on_hover_text(label).clicked();
+    }
+    let font = if active {
+        semibold(14.)
+    } else {
+        egui::FontId::proportional(14.)
+    };
+    let text = super::single_line(painter, label, font, fg, rect.width() - 52.);
+    painter.galley(
+        pos2(rect.left() + 44., center.y - text.size().y / 2.),
+        text,
+        fg,
+    );
+    response.clicked()
+}
+
+impl Player {
+    pub(super) fn open_library_filter(&mut self, filter: usize) {
+        self.gfilter.clear();
+        self.aur.library_filter = filter;
+        self.view = View::Biblioteca;
+    }
+
+    pub(super) fn navigation(&mut self, ctx: &egui::Context) {
+        let wide = ctx.screen_rect().width() >= 1000.;
+        // Mantener la elección separada para ventana dividida y pantalla grande.
+        let key = egui::Id::new(("layer-nav-compact", wide));
+        let compact = ctx.data(|d| d.get_temp::<bool>(key)).unwrap_or(!wide);
+        let width = if compact {
+            72.
+        } else if wide {
+            218.
+        } else {
+            178.
+        };
+        egui::SidePanel::left("aur-nav")
+            .exact_width(width)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(
+                egui::Frame::none()
+                    .fill(colors().white)
+                    .inner_margin(egui::Margin::symmetric(
+                        if wide && !compact { 16. } else { 10. },
+                        16.,
+                    )),
+            )
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 5.;
+                if brand(ui, compact) {
+                    ctx.data_mut(|d| d.insert_temp(key, !compact));
+                }
+                ui.add_space(if ui.available_height() < 500. {
+                    6.
+                } else {
+                    20.
+                });
+                let liked = self.view == View::Biblioteca && self.aur.library_filter == 5;
+                for (label, icon, view) in [
+                    ("Inicio", Symbol::Home, View::Musica),
+                    ("Biblioteca", Symbol::Library, View::Biblioteca),
+                    ("Artistas", Symbol::Artist, View::Artistas),
+                    ("Álbumes", Symbol::Album, View::Albumes),
+                    ("Descargas", Symbol::Download, View::Descargas),
+                ] {
+                    let active = !liked
+                        && (self.view == view
+                            || matches!(
+                                (&self.view, &view),
+                                (View::Artista(_), View::Artistas)
+                                    | (View::Album(_, _), View::Albumes)
+                            ));
+                    if nav_item(ui, label, Some(icon), active) {
+                        if view == View::Biblioteca {
+                            self.open_library_filter(0);
+                        } else {
+                            self.view = view;
+                        }
+                        self.filter.clear();
+                    }
+                }
+                ui.add_space(12.);
+                ui.separator();
+                ui.add_space(12.);
+                if nav_item(ui, "Me gusta", None, liked) {
+                    self.filter.clear();
+                    self.open_library_filter(5);
+                }
+                ui.add_space(8.);
+                if !compact {
+                    ui.horizontal(|ui| {
+                        ui.add_space(12.);
+                        ui.label(
+                            egui::RichText::new("PLAYLISTS")
+                                .font(semibold(12.))
+                                .color(colors().body),
+                        );
+                    });
+                }
+                if nav_item(ui, "Nueva playlist", Some(Symbol::Add), false) {
+                    self.new_name = Some(String::new());
+                }
+                egui::ScrollArea::vertical()
+                    .id_salt("nav-playlists")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for name in &self.playlists {
+                            let active =
+                                matches!(&self.view, View::Playlist(selected) if selected==name);
+                            if nav_item(ui, name, Some(Symbol::Playlist), active) {
+                                self.filter.clear();
+                                self.view = View::Playlist(name.clone());
+                            }
+                        }
+                    });
+            });
+    }
+
+    pub(super) fn top_bar(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let online = self.view == View::EnLinea;
+            let width = (ui.available_width() - 294.).clamp(164., 560.);
+            let (rect, _) = ui.allocate_exact_size(vec2(width, 42.), Sense::hover());
+            let p = colors();
+            ui.painter().rect_filled(rect, 21., p.white);
+            symbol(
+                ui.painter(),
+                rect.left_center() + vec2(22., 0.),
+                Symbol::Search,
+                p.muted,
+            );
+            let field = Rect::from_min_max(rect.min + vec2(41., 0.), rect.max - vec2(40., 0.));
+            let response = ui.put(
+                field,
+                egui::TextEdit::singleline(&mut self.filter)
+                    .frame(false)
+                    .font(egui::FontId::proportional(14.))
+                    .vertical_align(egui::Align::Center)
+                    .hint_text(
+                        egui::RichText::new(if online {
+                            "Buscar en YouTube"
+                        } else {
+                            "Buscar canciones o artistas"
+                        })
+                        .color(p.body),
+                    ),
+            );
+            if response.changed() && !online && !self.filter.trim().is_empty() {
+                self.view = View::Musica;
+            }
+            if online && response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                self.online_search(ui.ctx());
+            }
+            let stroke = if response.has_focus() {
+                Stroke::new(1.6_f32, accent())
+            } else {
+                Stroke::new(1.0_f32, p.border)
+            };
+            ui.painter().rect_stroke(rect, 21., stroke);
+            if !self.filter.is_empty() {
+                let clear =
+                    Rect::from_center_size(rect.right_center() - vec2(21., 0.), vec2(30., 30.));
+                symbol(ui.painter(), clear.center(), Symbol::Clear, p.body);
+                if ui
+                    .interact(clear, ui.id().with("clear-search"), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Limpiar búsqueda")
+                    .clicked()
+                {
+                    self.filter.clear();
+                    response.request_focus();
+                }
+            }
+            // El campo de texto interior termina antes del botón de limpiar.
+            // Continuar la fila a partir del borde de la cápsula completa.
+            ui.advance_cursor_after_rect(rect);
+            let toggle = ui.add_enabled(
+                !self.aur.offline,
+                egui::Button::new(
+                    egui::RichText::new(if online { "Mi música" } else { "En línea" })
+                        .font(semibold(14.))
+                        .color(if online { p.on_accent } else { p.ink }),
+                )
+                .rounding(21.)
+                .min_size(vec2(99., 42.))
+                .fill(if online { accent() } else { p.white }),
+            );
+            if toggle
+                .on_disabled_hover_text("Desactiva el modo offline en Descargas")
+                .clicked()
+            {
+                if online {
+                    self.view = View::Musica;
+                    self.filter.clear();
+                } else if self.filter.trim().is_empty() {
+                    self.view = View::EnLinea;
+                    self.filter = self.online.query.clone();
+                    response.request_focus();
+                } else {
+                    self.online_search(ui.ctx());
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.aur.theme.selector(ui) {
+                    self.aur.save();
+                }
+            });
+        });
+        ui.add_space(8.);
+    }
+}

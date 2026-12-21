@@ -1,6 +1,62 @@
 //! Carga de portadas, fotos de artistas y fondos del reproductor.
 use super::*;
 
+pub(super) struct Cover {
+    texture: egui::TextureHandle,
+    pub(super) tint: Option<egui::Color32>,
+}
+
+// Una muestra de 16 × 16 en la imagen ya decodificada. Agrupamos por tono
+// para que el blanco, el negro y los fondos grises no apaguen la paleta.
+fn cover_tint(image: &image::RgbaImage) -> Option<egui::Color32> {
+    let mut bins = [(0_f32, 0_f32); 12];
+    let (w, h) = image.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    for y in 0..16 {
+        for x in 0..16 {
+            let [r, g, b, a] = image
+                .get_pixel((2 * x + 1) * w / 32, (2 * y + 1) * h / 32)
+                .0;
+            if a < 128 {
+                continue;
+            }
+            let chroma = r.max(g).max(b) - r.min(g).min(b);
+            if chroma < 24 {
+                continue;
+            }
+            let color = egui::ecolor::Hsva::from_srgb([r, g, b]);
+            let bin = &mut bins[((color.h * 12.) as usize).min(11)];
+            bin.0 += chroma as f32;
+            bin.1 += color.h * chroma as f32;
+        }
+    }
+    let (weight, sum) = bins.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
+    (weight >= 320.).then(|| egui::ecolor::Hsva::new(sum / weight, 0.83, 0.83, 1.).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cover_colors_ignore_greys_and_follow_the_artwork() {
+        let mut art = image::RgbaImage::from_pixel(32, 32, image::Rgba([158, 158, 158, 255]));
+        assert!(cover_tint(&art).is_none());
+        for x in 0..10 {
+            for y in 0..32 {
+                art.put_pixel(x, y, image::Rgba([18, 45, 221, 255]));
+            }
+        }
+        let tint = cover_tint(&art).unwrap();
+        assert!(tint.b() > tint.r() && tint.b() > tint.g());
+        let red = image::RgbaImage::from_pixel(1, 1, image::Rgba([207, 38, 42, 255]));
+        let tint = cover_tint(&red).unwrap();
+        assert!(tint.r() > tint.b() && tint.r() > tint.g());
+    }
+}
+
 impl Player {
     pub(super) fn request_thumb(&mut self, ctx: &egui::Context, path: &Path) {
         if self.thumb_pending.insert(path.to_path_buf()) {
@@ -8,17 +64,13 @@ impl Player {
         }
     }
 
-    pub(super) fn no_cover(&self, path: &Path) -> bool {
-        self.covers_missing.contains(path) || thumb_none_path(path).exists()
-    }
-
     pub(super) fn cover(
         &mut self,
         ctx: &egui::Context,
         path: &Path,
     ) -> Option<egui::TextureHandle> {
-        if let Some(handle) = self.covers.get(path) {
-            return Some(handle.clone());
+        if let Some(cover) = self.covers.get(path) {
+            return Some(cover.texture.clone());
         }
         if self.covers_missing.contains(path) {
             return None;
@@ -32,7 +84,7 @@ impl Player {
         }
         let Some(decoded) = image::open(&image_path)
             .ok()
-            .map(|img| downscale_max_rgba(img.into_rgba8(), 1024))
+            .map(|img| downscale_max_rgba(img.into_rgba8(), 1080))
         else {
             self.covers_missing.insert(path.to_path_buf());
             return None;
@@ -43,13 +95,19 @@ impl Player {
             egui::ColorImage::from_rgba_unmultiplied(size, decoded.as_raw()),
             egui::TextureOptions::LINEAR,
         );
-        if self.cover_order.len() >= 192 {
+        if self.cover_order.len() >= 64 {
             if let Some(oldest) = self.cover_order.pop_front() {
                 self.covers.remove(&oldest);
             }
         }
         self.cover_order.push_back(path.to_path_buf());
-        self.covers.insert(path.to_path_buf(), handle.clone());
+        self.covers.insert(
+            path.to_path_buf(),
+            Cover {
+                texture: handle.clone(),
+                tint: cover_tint(&decoded),
+            },
+        );
         Some(handle)
     }
 
@@ -98,75 +156,6 @@ impl Player {
             self.ensure_artist_pic(ctx, name);
         }
         None
-    }
-
-    // foto borrosa del artista: no se pixela al estirarla en un banner ancho
-    pub(super) fn background_cover(
-        &mut self,
-        ctx: &egui::Context,
-        path: &Path,
-        artist: &str,
-    ) -> Option<egui::TextureHandle> {
-        let palette = aur::colors();
-        let key = (path.to_path_buf(), palette.bg, palette.dark);
-        if let Some(handle) = self.background_covers.get(&key) {
-            return Some(handle.clone());
-        }
-        if self.background_missing.contains(path) {
-            return None;
-        }
-        let thumb = thumb_path(path);
-        let source = if thumb.exists() {
-            thumb
-        } else if self.no_cover(path) {
-            if artist.is_empty() || artist == "Artista desconocido" {
-                return None;
-            }
-            let pic = existing_artist_pic_path(artist);
-            if pic.exists() {
-                pic
-            } else {
-                self.ensure_artist_pic(ctx, artist);
-                return None;
-            }
-        } else {
-            self.request_thumb(ctx, path);
-            return None;
-        };
-        let Some(decoded) = image::open(&source)
-            .ok()
-            .map(|i| square_crop(i.into_rgba8()))
-        else {
-            self.background_missing.insert(path.to_path_buf());
-            return None;
-        };
-        let small =
-            image::imageops::resize(&decoded, 160, 160, image::imageops::FilterType::Triangle);
-        let mut blurred = image::imageops::blur(&small, 5.0);
-        // Mezcla opaca preparada una vez por portada y tema: la opacidad
-        // queda estable también en fondos claros y ventanas translúcidas.
-        let amount = if palette.dark { 0.12_f32 } else { 0.055_f32 };
-        let base = [palette.bg.r(), palette.bg.g(), palette.bg.b()];
-        for pixel in blurred.pixels_mut() {
-            for i in 0..3 {
-                pixel[i] =
-                    (base[i] as f32 * (1.0 - amount) + pixel[i] as f32 * amount).round() as u8;
-            }
-            pixel[3] = 255;
-        }
-        let size = [blurred.width() as usize, blurred.height() as usize];
-        let handle = ctx.load_texture(
-            format!("bg:{}", path_key(path)),
-            egui::ColorImage::from_rgba_unmultiplied(size, blurred.as_raw()),
-            egui::TextureOptions::LINEAR,
-        );
-        if self.background_covers.len() >= 8 {
-            if let Some(oldest) = self.background_covers.keys().next().cloned() {
-                self.background_covers.remove(&oldest);
-            }
-        }
-        self.background_covers.insert(key, handle.clone());
-        Some(handle)
     }
 
     // tocadiscos: plato con vinilo, etiqueta con la portada girando, y brazo

@@ -17,7 +17,9 @@ impl Player {
             return out;
         }
         let resp = ui.interact(rect, ui.id().with(("fila", p)), egui::Sense::click());
-        let fill = if resp.hovered() || current {
+        let fill = if current {
+            aur::colors().bg.lerp_to_gamma(accent(), 0.15)
+        } else if resp.hovered() {
             aur::colors().soft
         } else {
             aur::colors().bg
@@ -50,24 +52,8 @@ impl Player {
             out.play = !current;
             self.open_player();
         }
-        if let Some(tex) = self.cover(ui.ctx(), p) {
-            ui.painter().image(
-                tex.id(),
-                cover_rect,
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                egui::Color32::WHITE,
-            );
-        } else {
-            ui.painter()
-                .rect_filled(cover_rect, 8.0, aur::colors().soft);
-            ui.painter().text(
-                cover_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "♪",
-                egui::FontId::proportional(22.0),
-                aur::colors().body,
-            );
-        }
+        let name = song_name(p);
+        self.aur_cover(ui, cover_rect, Some(p), &name);
 
         let text_rect = egui::Rect::from_min_max(
             egui::pos2(cover_rect.right() + 10.0, rect.top() + 8.0),
@@ -85,8 +71,8 @@ impl Player {
         tui.spacing_mut().item_spacing.y = 3.0;
         tui.add(
             egui::Label::new(
-                egui::RichText::new(song_name(p))
-                    .size(14.0)
+                egui::RichText::new(aur::display_title(&name, subtitle))
+                    .font(aur::semibold(14.))
                     .color(aur::colors().ink),
             )
             .truncate(),
@@ -94,7 +80,7 @@ impl Player {
         tui.add(
             egui::Label::new(
                 egui::RichText::new(subtitle)
-                    .size(11.0)
+                    .size(12.5)
                     .color(aur::colors().muted),
             )
             .truncate(),
@@ -147,6 +133,14 @@ impl Player {
         );
         bui.menu_button("⋯", |ui| {
             ui.set_min_width(200.0);
+            if ui.button("Reproducir a continuación").clicked() {
+                self.enqueue(queue::Item::Local(p.clone()), true);
+                ui.close_menu();
+            }
+            if ui.button("Añadir a la cola").clicked() {
+                self.enqueue(queue::Item::Local(p.clone()), false);
+                ui.close_menu();
+            }
             if ui.button("▶  Reproducir").clicked() {
                 out.play = true;
                 ui.close_menu();
@@ -293,16 +287,23 @@ impl Player {
         name: String,
         current: Option<PathBuf>,
     ) {
-        ui.heading(name.clone());
         let songs = self.playlist_songs(&name);
         let mut play_all = false;
+        aur::section_banner(
+            ui,
+            &name,
+            &format!("Playlist  ·  {} canciones", songs.len()),
+            accent(),
+            |ui| {
+                if accent_button(ui, "Reproducir").clicked() {
+                    play_all = true;
+                }
+            },
+        );
         let mut ask_del = false;
         let mut do_del = false;
         let mut no_del = false;
         ui.horizontal(|ui| {
-            if ui.button("Tocar todo").clicked() {
-                play_all = true;
-            }
             if self.confirm_pl {
                 ui.label("¿Borrar la playlist?");
                 if ui.button("Sí").clicked() {
@@ -315,7 +316,6 @@ impl Player {
                 ask_del = true;
             }
         });
-        ui.label(format!("{} canciones", songs.len()));
         self.show_msg(ui);
         ui.separator();
 
@@ -337,12 +337,7 @@ impl Player {
             }
         }
         if play_all && !songs.is_empty() {
-            let start = if self.shuffle {
-                rand_below(songs.len())
-            } else {
-                0
-            };
-            self.play_list(songs.clone(), start);
+            self.play_first(songs.clone());
         }
         if ask_del {
             self.confirm_pl = true;

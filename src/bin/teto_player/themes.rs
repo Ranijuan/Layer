@@ -192,6 +192,7 @@ fn system_palette() -> Palette {
 
 pub(super) struct Manager {
     pub mode: Mode,
+    pub accent: usize,
     system: Palette,
     applied: Option<Palette>,
     rx: mpsc::Receiver<Palette>,
@@ -207,6 +208,7 @@ impl Manager {
         });
         Self {
             mode,
+            accent: 0,
             system,
             applied: None,
             rx,
@@ -216,11 +218,20 @@ impl Manager {
         for p in self.rx.try_iter() {
             self.system = p;
         }
-        let p = match self.mode {
+        let mut p = match self.mode {
             Mode::Light => Palette::LIGHT,
             Mode::Dark => Palette::DARK,
             Mode::System => self.system,
         };
+        if let Some(color) = accent_color(self.accent) {
+            p.yellow = color;
+            // White or black always provides at least 4.5:1 on a solid color.
+            p.on_accent = if luminance(color) > 0.179 {
+                rgb(0, 0, 0)
+            } else {
+                rgb(255, 255, 255)
+            };
+        }
         if self.applied != Some(p) {
             p.apply(ctx);
             self.applied = Some(p);
@@ -228,18 +239,77 @@ impl Manager {
     }
     pub fn selector(&mut self, ui: &mut egui::Ui) -> bool {
         let old = self.mode;
-        egui::ComboBox::from_id_salt("aur-theme")
-            .width(96.0)
-            .selected_text(self.mode.label())
-            .show_ui(ui, |ui| {
-                for mode in [Mode::Light, Mode::Dark, Mode::System] {
+        let old_accent = self.accent;
+        let menu = ui.menu_button(
+            egui::RichText::new("      Apariencia      ").size(14.),
+            |ui| {
+                ui.set_min_width(186.);
+                ui.spacing_mut().button_padding = egui::vec2(9., 6.);
+                ui.label(egui::RichText::new("Tema").strong());
+                for mode in [Mode::System, Mode::Light, Mode::Dark] {
                     ui.selectable_value(&mut self.mode, mode, mode.label());
                 }
-            })
-            .response
-            .on_hover_text("Apariencia · Sistema sigue los colores de Caelestia");
-        old != self.mode
+                ui.separator();
+                ui.label(egui::RichText::new("Color de acento").strong());
+                for (index, (name, color)) in ACCENTS.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let (dot, response) =
+                            ui.allocate_exact_size(egui::vec2(18., 22.), egui::Sense::click());
+                        let original = match self.mode {
+                            Mode::System => self.system.yellow,
+                            Mode::Light => Palette::LIGHT.yellow,
+                            Mode::Dark => Palette::DARK.yellow,
+                        };
+                        ui.painter()
+                            .circle_filled(dot.center(), 6., color.unwrap_or(original));
+                        if response.clicked() {
+                            self.accent = index;
+                        }
+                        ui.selectable_value(&mut self.accent, index, *name);
+                    });
+                }
+            },
+        );
+        let rect = menu.response.rect;
+        ui.painter().circle_filled(
+            rect.left_center() + egui::vec2(19., 0.),
+            6.,
+            colors().yellow,
+        );
+        let c = rect.right_center() - egui::vec2(18., 0.);
+        ui.painter().add(egui::Shape::line(
+            vec![
+                c + egui::vec2(-4., -2.),
+                c + egui::vec2(0., 2.),
+                c + egui::vec2(4., -2.),
+            ],
+            egui::Stroke::new(1.6_f32, colors().body),
+        ));
+        old != self.mode || old_accent != self.accent
     }
+}
+
+const ACCENTS: [(&str, Option<egui::Color32>); 6] = [
+    ("Original", None),
+    ("Teto", Some(rgb(239, 90, 133))),
+    ("Violeta", Some(rgb(169, 127, 237))),
+    ("Océano", Some(rgb(70, 184, 210))),
+    ("Verde", Some(rgb(89, 200, 133))),
+    ("Ámbar", Some(rgb(245, 181, 66))),
+];
+fn accent_color(index: usize) -> Option<egui::Color32> {
+    ACCENTS.get(index).and_then(|(_, color)| *color)
+}
+fn luminance(color: egui::Color32) -> f32 {
+    fn channel(c: u8) -> f32 {
+        let v = c as f32 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
 }
 
 #[cfg(test)]
@@ -266,6 +336,19 @@ mod tests {
                 style.visuals.selection.bg_fill,
                 style.visuals.selection.stroke.color
             );
+        }
+    }
+
+    #[test]
+    fn every_accent_has_readable_foreground() {
+        for index in 1..ACCENTS.len() {
+            let l = luminance(accent_color(index).unwrap());
+            let ratio = if l > 0.179 {
+                (l + 0.05) / 0.05
+            } else {
+                1.05 / (l + 0.05)
+            };
+            assert!(ratio >= 4.5, "accent {index}: {ratio}");
         }
     }
 }

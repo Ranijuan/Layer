@@ -1,6 +1,6 @@
 # Layer
 
-Reproductor de música local para Linux, hecho con Rust y egui. Utiliza MPV para reproducir, LRCLIB para consultar letras y yt-dlp para las descargas solicitadas desde la interfaz.
+Layer reproduce música local y en línea en Linux. La interfaz usa Rust y egui. MPV reproduce el audio, LRCLIB aporta las letras y yt-dlp permite buscar música en YouTube y guardarla cuando lo solicitas.
 
 ## Instalación en Arch Linux
 
@@ -15,6 +15,35 @@ Desde la carpeta del proyecto:
 El instalador compila `teto-player` y lo instala como `~/.local/bin/layer`. También crea un lanzador en `~/.local/share/applications/layer.desktop` y respalda los archivos existentes antes de sustituirlos. Para usar otra ubicación absoluta, define `LAYER_INSTALL_PREFIX` antes de ejecutarlo.
 
 La biblioteca predeterminada es `~/Music/ALARMA-TETO`; se puede seleccionar otra con `TETO_MUSIC_DIR`. Actualmente se indexan archivos MP3 del directorio principal. Los videos descargados se guardan en `cacheteto/videos` dentro de la carpeta del proyecto: conserva esa carpeta de código después de compilar.
+
+## Escuchar y guardar música
+
+1. Escribe en el buscador para filtrar tu biblioteca local. Pulsa **En línea** para enviar la búsqueda a YouTube. Si abres primero **En línea**, escribe el nombre y pulsa **Enter** o **Buscar**.
+2. Si estás escuchando música, pulsa **Siguiente** para que el resultado suene después de la canción actual. Cuando el reproductor está en pausa, **Escuchar** inicia la pista. El menú **⋯** también permite reproducir inmediatamente o añadir al final.
+3. En **Guardar**, elige **Solo audio** para añadir un MP3 o **Audio + video** para guardar también el video del mismo enlace, hasta 1080p si está disponible. La calidad depende de la fuente. El botón **Mi música** cambia la búsqueda a la biblioteca local.
+4. Pulsa la portada de la barra inferior para abrir **Reproductor**. En **Letra**, pulsa un verso sincronizado para saltar a ese momento. Si desplazas la letra manualmente, pulsa **Sincronizar** para volver a seguir la canción.
+
+Layer recuerda hasta 12 búsquedas durante 10 minutos en memoria. Ordena los resultados por título, artista y versión. Si quieres un remix o instrumental, inclúyelo en la búsqueda. Si la página pública cambia, la búsqueda usa yt-dlp como respaldo.
+
+El audio se solicita al empezar cada pista. Si falla el inicio rápido, Layer intenta una vez el método habitual para el mismo video y lo recuerda durante la sesión. Las descargas conservan la selección de calidad original.
+
+## Cola y biblioteca
+
+La barra inferior muestra **Cola** con la cantidad de canciones pendientes. Usa **⋯** en una canción local o en línea para ponerla a continuación o al final. Si pones varias a continuación, respetan el orden de selección. Desde **Cola** puedes moverlas, quitarlas y guardar las siguientes con un nombre. **Mis colas** recupera una selección sin cortar la canción actual.
+
+En **Biblioteca**, **Reproducir** empieza por la primera pista de la vista. Activa **Aleatorio** y pulsa **Mezclar** para recorrer una permutación de las canciones sin repetir entradas. Si tienes un filtro, se aplica a la selección. Al cambiar de pista, mpv sustituye el audio en el mismo proceso. Las pistas en línea se omiten en modo sin conexión.
+
+## Importar listas sin cuenta
+
+Abre **Biblioteca → Importar lista**. Puedes buscar listas de YouTube por nombre, pegar un enlace público de YouTube, YouTube Music o Spotify, o escribir la ruta de un archivo de listas JSON de la exportación personal de Spotify. La revisión indica qué temas están disponibles. Spotify puede mostrar solo parte de una lista y YouTube se consulta hasta las primeras mil entradas. Las páginas públicas pueden cambiar.
+
+Usa **Buscar** y **Elegir** para vincular cada canción sin fuente confirmada. **Guardar lista** conserva la selección y los temas pendientes en **Mis listas**. La importación guarda referencias, sin credenciales ni audio. Solo guarda material para el que tengas autorización.
+
+## Letras en línea
+
+Layer usa el título, los créditos y la duración de mpv para buscar la versión en LRCLIB. Si difiere la duración, puede mostrar texto sin tiempos. Cuando hay marcas disponibles, pulsa **Sincronizar con este video** o **Alinear verso** y selecciona la línea que escuchas. El ajuste se guarda por video. Los botones de medio segundo afinan el desfase. Pulsa el valor central para volver a cero. Un ajuste fijo puede requerir otra alineación si el video incluye cortes intermedios.
+
+El modo offline de **Descargas** desactiva la búsqueda en línea. El audio se guarda en tu biblioteca y el video en `cacheteto/videos`. Las pruebas de red están separadas de la suite local y requieren un perfil temporal.
 
 ## Uso y límites
 
@@ -31,8 +60,16 @@ cargo build --release --bin teto-player
 ./scripts/test-layer-specialized.sh
 ```
 
+Los módulos `home`, `navigation` y `stage` dibujan Inicio, navegación y reproducción. `discovery` muestra resultados y `online` gestiona búsquedas y metadatos. `engine` mantiene un proceso mpv y `mixer` controla la cola mixta. `queue_view` ofrece controles de cola y alineación. `playlist_import` carga listas y `imports` permite revisar las versiones antes de guardarlas. `offline_save` guarda los archivos elegidos.
+
 El código de la interfaz y del reproductor está en `src/bin/teto-player.rs` y `src/bin/teto_player/`. El módulo `aur` contiene la interfaz; `artists` y `artist_views`, la agrupación y vistas de artistas; `artwork`, las imágenes; `library_views`, las filas y playlists; `downloads`, el buscador y las descargas; `lyrics`, las letras; `queue` y `playback`, la cola y el estado de MPV; `video`, `video_source` y `video_controller`, la visualización y el origen del video. `src/lib.rs` reúne funciones compartidas para biblioteca y descargas.
 
 Las pruebas especializadas son locales por defecto. Para validar también los videos que ya estén en `cacheteto/videos`, ejecuta `LAYER_TEST_CACHED_VIDEOS=1 ./scripts/test-layer-specialized.sh`.
+
+## Créditos
+
+Layer es un proyecto de [Ranijuan](https://github.com/Ranijuan). Codex ayudó a implementar y probar el reproductor. Claude y Gemini aportaron ideas y revisaron el diseño de la interfaz, la cola mixta y la sincronización de las letras.
+
+## Licencia
 
 El código del proyecto no declara una licencia por ahora. Consulta al autor antes de reutilizarlo o redistribuirlo. Las fuentes Inter incluidas tienen su propia licencia en `assets/fonts/LICENSE.txt`.

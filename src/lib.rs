@@ -289,6 +289,8 @@ fn yt_download_opts(target: &str, quiet: bool, mut on_line: impl FnMut(String)) 
         "-x",
         "--audio-format",
         "mp3",
+        "--audio-quality",
+        "0",
         "--embed-metadata",
         "--embed-thumbnail",
         "--convert-thumbnails",

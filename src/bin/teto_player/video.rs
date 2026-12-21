@@ -8,8 +8,8 @@ use std::{
     time::Instant,
 };
 
-pub const VW: usize = 640;
-pub const VH: usize = 360;
+pub const VW: usize = 1920;
+pub const VH: usize = 1080;
 const FRAME_BYTES: usize = VW * VH * 4;
 
 #[derive(Default)]
@@ -26,6 +26,8 @@ pub struct Player {
     uploaded: u64,
     painted: u64,
     last_debug: Instant,
+    started_at: Instant,
+    paused: bool,
 }
 
 impl Default for Player {
@@ -37,25 +39,37 @@ impl Default for Player {
             uploaded: 0,
             painted: 0,
             last_debug: Instant::now(),
+            started_at: Instant::now(),
+            paused: false,
         }
     }
 }
 
 impl Player {
-    pub fn start(&mut self, ctx: &egui::Context, path: &Path) -> Result<(), String> {
+    pub fn start(
+        &mut self,
+        ctx: &egui::Context,
+        path: &Path,
+        clip_start: Option<u32>,
+    ) -> Result<(), String> {
+        // Keep the last frame while seeking/restarting this same track, so the
+        // artwork or lyrics layout does not flash between video frames.
+        let previous_texture = self.texture.take();
         self.stop();
-        let vf = format!("fps=24,scale={VW}:{VH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad={VW}:{VH}:(ow-iw)/2:(oh-ih)/2:black");
-        let mut child = Command::new("ffmpeg")
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-re",
-                "-stream_loop",
-                "-1",
-                "-i",
-            ])
-            .arg(path)
+        self.texture = previous_texture;
+        let vf = format!("fps=15,scale={VW}:{VH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad={VW}:{VH}:(ow-iw)/2:(oh-ih)/2:black");
+        let mut command = Command::new("ffmpeg");
+        command.args(["-hide_banner", "-loglevel", "error", "-re"]);
+        if let Some(start) = clip_start {
+            command.args(["-ss", &start.to_string()]);
+        } else {
+            command.args(["-stream_loop", "-1"]);
+        }
+        command.arg("-i").arg(path);
+        if clip_start.is_some() {
+            command.args(["-t", "15"]);
+        }
+        let mut child = command
             .args(["-an", "-vf", &vf, "-pix_fmt", "rgba", "-f", "rawvideo", "-"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -71,6 +85,7 @@ impl Player {
         let repaint = ctx.clone();
         thread::spawn(move || read_frames(out, &shared, move || repaint.request_repaint()));
         self.child = Some(child);
+        self.started_at = Instant::now();
         Ok(())
     }
 
@@ -82,17 +97,66 @@ impl Player {
         self.texture = None;
         self.uploaded = 0;
         self.painted = 0;
+        self.paused = false;
     }
 
     pub fn running(&self) -> bool {
         self.child.is_some()
     }
 
+    pub fn has_frame(&self) -> bool {
+        self.child.is_some()
+            && (self.texture.is_some() || self.shared.lock().map(|s| s.seq > 0).unwrap_or(false))
+    }
+
     pub fn ended(&self) -> bool {
         self.child.is_some() && self.shared.lock().map(|s| s.ended).unwrap_or(true)
     }
 
+    pub fn failed_early(&self) -> bool {
+        self.started_at.elapsed() < std::time::Duration::from_millis(500)
+    }
+
+    #[cfg(unix)]
+    pub fn set_paused(&mut self, paused: bool) {
+        if self.paused == paused {
+            return;
+        }
+        // A paused song still needs one frame from the newly selected position.
+        if paused
+            && self
+                .shared
+                .lock()
+                .map(|s| s.seq == 0 && !s.ended)
+                .unwrap_or(false)
+        {
+            return;
+        }
+        if let Some(child) = &self.child {
+            let signal = if paused { "-STOP" } else { "-CONT" };
+            if Command::new("kill")
+                .arg(signal)
+                .arg(child.id().to_string())
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                self.paused = paused;
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
+    pub fn set_paused(&mut self, _paused: bool) {}
+
     pub fn paint(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        self.paint_inner(ui, rect, false);
+    }
+
+    pub fn paint_background(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        self.paint_inner(ui, rect, true);
+    }
+
+    fn paint_inner(&mut self, ui: &mut egui::Ui, rect: egui::Rect, cover: bool) {
         if let Some(rgba) = self.shared.lock().ok().and_then(|mut s| s.frame.take()) {
             let image = egui::ColorImage::from_rgba_unmultiplied([VW, VH], &rgba);
             match &mut self.texture {
@@ -112,7 +176,11 @@ impl Player {
             ui.painter().image(
                 texture.id(),
                 rect,
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                if cover {
+                    super::cover_uv_for_texture(egui::vec2(VW as f32, VH as f32), rect.size(), 0.5)
+                } else {
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))
+                },
                 egui::Color32::WHITE,
             );
             self.painted += 1;
@@ -182,5 +250,142 @@ mod tests {
         let state = shared.lock().unwrap();
         assert_eq!(state.seq, 1);
         assert!(state.ended);
+    }
+
+    #[test]
+    fn decodes_and_restarts_a_local_clip() {
+        let path =
+            std::env::temp_dir().join(format!("layer-video-test-{}.mp4", std::process::id()));
+        let made = Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=red:s=160x90:r=15",
+                "-t",
+                "1",
+                "-c:v",
+                "mpeg4",
+                "-y",
+            ])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let ctx = egui::Context::default();
+        let mut player = Player::default();
+        for _ in 0..2 {
+            player.start(&ctx, &path, Some(0)).unwrap();
+            let deadline = Instant::now() + std::time::Duration::from_secs(5);
+            while !player.ended() && Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            assert!(player.ended());
+            assert!(player.shared.lock().unwrap().seq > 0);
+        }
+        player.stop();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn moving_video_changes_frames_and_freezes_on_pause() {
+        let path =
+            std::env::temp_dir().join(format!("layer-motion-test-{}.mp4", std::process::id()));
+        let made = Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=160x90:r=15",
+                "-t",
+                "4",
+                "-c:v",
+                "mpeg4",
+                "-y",
+            ])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let mut player = Player::default();
+        player
+            .start(&egui::Context::default(), &path, Some(0))
+            .unwrap();
+        let deadline = Instant::now() + std::time::Duration::from_secs(4);
+        while player.shared.lock().unwrap().seq < 3 && Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        let first = player
+            .shared
+            .lock()
+            .unwrap()
+            .frame
+            .clone()
+            .expect("first frame");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let second = player
+            .shared
+            .lock()
+            .unwrap()
+            .frame
+            .clone()
+            .expect("second frame");
+        assert_ne!(first, second, "the video must visibly change");
+        player.set_paused(true);
+        assert!(player.paused, "ffmpeg must actually be paused");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let paused_seq = player.shared.lock().unwrap().seq;
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(paused_seq, player.shared.lock().unwrap().seq);
+        player.set_paused(false);
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        assert!(player.shared.lock().unwrap().seq > paused_seq);
+        player.stop();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn paused_video_can_show_first_frame_after_seek() {
+        let path =
+            std::env::temp_dir().join(format!("layer-preview-test-{}.mp4", std::process::id()));
+        let made = Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=160x90:r=15",
+                "-t",
+                "3",
+                "-c:v",
+                "mpeg4",
+                "-y",
+            ])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let mut player = Player::default();
+        let ctx = egui::Context::default();
+        for start in [0, 1] {
+            player.start(&ctx, &path, Some(start)).unwrap();
+            let deadline = Instant::now() + std::time::Duration::from_secs(5);
+            while !player.has_frame() && Instant::now() < deadline {
+                player.set_paused(true);
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+            assert!(
+                player.has_frame(),
+                "paused video should show a preview at {start}s"
+            );
+            player.set_paused(true);
+            assert!(player.paused);
+        }
+        player.stop();
     }
 }

@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "lyrics_online.rs"]
+mod lyrics_online;
+
 #[derive(Clone, Debug)]
 struct Track {
     title: String,
@@ -7,10 +10,17 @@ struct Track {
     album: String,
     duration: f64,
 }
+#[derive(Clone)]
 pub(super) struct Found {
     pub timed: Vec<(f32, String)>,
+    /// Tiempos originales de otra duración. Solo se activan a petición del usuario.
+    pub manual_timed: Vec<(f32, String)>,
     pub text: String,
     pub status: String,
+}
+
+pub(super) fn load_online(track: &SearchTrack, duration: f64, offline: bool, force: bool) -> Found {
+    lyrics_online::load(track, duration, offline, force)
 }
 
 fn norm(s: &str) -> String {
@@ -176,6 +186,7 @@ fn render(v: &Value, cached: bool) -> Found {
     };
     Found {
         timed,
+        manual_timed: Vec::new(),
         text,
         status: format!(
             "{status} · LRCLIB{}",
@@ -183,6 +194,52 @@ fn render(v: &Value, cached: bool) -> Found {
         ),
     }
 }
+
+fn lrclib_request(url: &str, batch: bool) -> Option<Value> {
+    for _ in 0..if batch { 4 } else { 1 } {
+        let jitter = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .subsec_millis() as u64;
+        if batch {
+            thread::sleep(Duration::from_millis(1800 + jitter % 350));
+        }
+        let out = Command::new("curl")
+            .args([
+                "-fsSL",
+                "--connect-timeout",
+                "3",
+                "--max-time",
+                "8",
+                "--max-filesize",
+                "2097152",
+                "-A",
+                "Layer/0.3 (https://github.com/Ranijuan/Layer)",
+                "--write-out",
+                "\n__LAYER_HTTP__%{http_code}:%header{retry-after}",
+                url,
+            ])
+            .output()
+            .ok()?;
+        let output = String::from_utf8_lossy(&out.stdout);
+        let (body, meta) = output.rsplit_once("\n__LAYER_HTTP__")?;
+        let (code, retry) = meta.split_once(':')?;
+        if batch && code.trim() == "429" {
+            let delay = retry.trim().parse::<u64>().unwrap_or(120);
+            let extra = jitter % (delay.saturating_mul(300).max(1));
+            eprintln!("LRCLIB pidió esperar {delay} segundos; se reintentará.");
+            thread::sleep(Duration::from_secs(delay).saturating_add(Duration::from_millis(extra)));
+            continue;
+        }
+        return if out.status.success() {
+            serde_json::from_str(body).ok()
+        } else {
+            None
+        };
+    }
+    None
+}
+
 pub(super) fn load(path: Option<&Path>, now: &str, offline: bool, force: bool) -> Found {
     let track = identity(path, now);
     let key = format!(
@@ -205,6 +262,7 @@ pub(super) fn load(path: Option<&Path>, now: &str, offline: bool, force: bool) -
     }
     let missing = |text: &str| Found {
         timed: Vec::new(),
+        manual_timed: Vec::new(),
         text: text.into(),
         status: "No disponible".into(),
     };
@@ -223,6 +281,7 @@ pub(super) fn load(path: Option<&Path>, now: &str, offline: bool, force: bool) -
     if offline {
         return Found {
             timed: Vec::new(),
+            manual_timed: Vec::new(),
             text: "No hay una letra guardada para esta canción. Conéctate una vez para buscarla."
                 .into(),
             status: "Sin conexión".into(),
@@ -247,27 +306,7 @@ pub(super) fn load(path: Option<&Path>, now: &str, offline: bool, force: bool) -
     urls.push(format!("https://lrclib.net/api/search?{query}"));
     let mut connected = false;
     for url in urls {
-        let Ok(out) = Command::new("curl")
-            .args([
-                "-fsSL",
-                "--connect-timeout",
-                "3",
-                "--max-time",
-                "8",
-                "--max-filesize",
-                "2097152",
-                "-A",
-                "AUR/0.3 (local music player)",
-                &url,
-            ])
-            .output()
-        else {
-            continue;
-        };
-        if !out.status.success() {
-            continue;
-        }
-        let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) else {
+        let Some(v) = lrclib_request(&url, std::env::var_os("LAYER_BATCH_LETRAS").is_some()) else {
             continue;
         };
         if !v.is_array() && !v["trackName"].is_string() {
@@ -277,10 +316,9 @@ pub(super) fn load(path: Option<&Path>, now: &str, offline: bool, force: bool) -
             connected = true;
         }
         if let Some(v) = select(&track, &v) {
-            if let Some(parent) = cache.parent() {
-                let _ = fs::create_dir_all(parent);
+            if path.is_some() {
+                write_atomic(&cache, &v.to_string());
             }
-            write_atomic(&cache, &v.to_string());
             eprintln!(
                 "AUR letra verificada: {} · {} · id={} · {:.1}s",
                 track.artist, track.title, v["id"], track.duration
@@ -289,19 +327,19 @@ pub(super) fn load(path: Option<&Path>, now: &str, offline: bool, force: bool) -
         }
     }
     if connected {
-        if let Some(parent) = negative.parent() {
-            let _ = fs::create_dir_all(parent);
+        if path.is_some() {
+            write_atomic(
+                &negative,
+                &serde_json::json!({"retry_after":now_secs()+24*60*60}).to_string(),
+            );
         }
-        write_atomic(
-            &negative,
-            &serde_json::json!({"retry_after":now_secs()+24*60*60}).to_string(),
-        );
         missing(
             "No encontré una letra que coincida con el título, artista y duración de esta versión.",
         )
     } else {
         Found {
             timed: Vec::new(),
+            manual_timed: Vec::new(),
             text: "No pude conectar con LRCLIB. Puedes volver a intentarlo.".into(),
             status: "Error de conexión".into(),
         }
@@ -311,6 +349,26 @@ pub(super) fn load(path: Option<&Path>, now: &str, offline: bool, force: bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn batch_retries_after_rate_limit() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            for reply in ["HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]"] {
+                let (mut socket, _) = listener.accept().unwrap();
+                let _ = socket.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buffer = [0; 2048];
+                let _ = socket.read(&mut buffer);
+                socket.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+        assert_eq!(
+            lrclib_request(&format!("http://{address}/"), true),
+            Some(serde_json::json!([]))
+        );
+        server.join().unwrap();
+    }
     #[test]
     fn rejects_other_artist_and_wrong_version() {
         let t = Track {

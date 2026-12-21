@@ -1,14 +1,45 @@
 //! Búsqueda y ventana de descargas.
 use super::*;
+#[path = "music_search.rs"]
+mod music_search;
+
+pub(super) fn thumbnail(url: &str) -> Option<egui::ColorImage> {
+    let out = Command::new("curl")
+        .args([
+            "-q",
+            "-fsSL",
+            "--max-time",
+            "5",
+            "--max-filesize",
+            "2097152",
+            url,
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let img = image::load_from_memory(&out.stdout)
+        .ok()?
+        .thumbnail(480, 360)
+        .to_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [img.width() as usize, img.height() as usize],
+        img.as_raw(),
+    ))
+}
 
 // =====================================================
 //  VENTANA DE DESCARGAS (teto-player --descargas)
 // =====================================================
 pub(super) struct Downloader {
     query: String,
+    open_search: bool,
     status: Arc<Mutex<String>>,
     results: Arc<Mutex<Vec<SearchTrack>>>,
     search_gen: Arc<AtomicU64>,
+    recent: Arc<Mutex<music_search::Recent>>,
+    active_query: String,
     thumb_tx: mpsc::Sender<(u64, String, egui::ColorImage)>,
     thumb_rx: mpsc::Receiver<(u64, String, egui::ColorImage)>,
     thumbs: HashMap<String, egui::TextureHandle>,
@@ -22,9 +53,12 @@ impl Downloader {
         let (thumb_tx, thumb_rx) = mpsc::channel();
         Self {
             query: String::new(),
+            open_search: false,
             status: Arc::new(Mutex::new(String::new())),
             results: Arc::new(Mutex::new(vec![])),
             search_gen: Arc::new(AtomicU64::new(0)),
+            recent: Default::default(),
+            active_query: String::new(),
             thumb_tx,
             thumb_rx,
             thumbs: HashMap::new(),
@@ -34,80 +68,119 @@ impl Downloader {
         }
     }
 
-    fn start_search(&mut self, q: String, ctx: &egui::Context) {
-        if q.is_empty() {
+    /// Lleva la consulta local al formulario. Solo el usuario inicia la búsqueda.
+    pub(super) fn prepare_query(&mut self, query: &str) {
+        self.open_search = true;
+        let query = query.trim();
+        if self.query == query {
             return;
         }
-        let results = self.results.clone();
-        let status = self.status.clone();
+        self.search_gen.fetch_add(1, Ordering::AcqRel);
+        self.query = query.into();
+        self.results.lock().unwrap().clear();
+        self.active_query.clear();
+        let mut status = self.status.lock().unwrap();
+        if !status.starts_with("Descargando") {
+            status.clear();
+        }
+    }
+
+    fn is_link(&self) -> bool {
+        let q = self.query.trim();
+        q.starts_with("http://") || q.starts_with("https://") || q.starts_with("spotify:")
+    }
+
+    pub(super) fn search_results(&self) -> Vec<SearchTrack> {
+        self.results.lock().unwrap().clone()
+    }
+    pub(super) fn message(&self) -> String {
+        self.status.lock().unwrap().clone()
+    }
+    pub(super) fn thumb(&self, id: &str) -> Option<egui::TextureHandle> {
+        self.thumbs.get(id).cloned()
+    }
+
+    pub(super) fn cancel_search(&mut self) {
+        self.search_gen.fetch_add(1, Ordering::AcqRel);
+        self.active_query.clear();
+        *self.recent.lock().unwrap() = Default::default();
+        self.results.lock().unwrap().clear();
+        self.status.lock().unwrap().clear();
+        self.thumbs.clear();
+    }
+
+    pub(super) fn start_search(&mut self, q: String, ctx: &egui::Context) {
+        let key = music_search::key(&q);
+        if key.is_empty() || (self.active_query == key && self.message() == "Buscando...") {
+            return;
+        }
+        self.active_query = key.clone();
         let generation = self.search_gen.fetch_add(1, Ordering::AcqRel) + 1;
         let gen_ref = self.search_gen.clone();
+        let status = self.status.clone();
+        let results = self.results.clone();
+        let recent = self.recent.clone();
+        let cached = recent.lock().unwrap().get(&key);
         let tx = self.thumb_tx.clone();
         let ctx = ctx.clone();
+        let known: HashSet<_> = self.thumbs.keys().cloned().collect();
         results.lock().unwrap().clear();
-        self.thumbs.clear();
         *status.lock().unwrap() = "Buscando...".into();
-        thread::spawn(move || match yt_search_tracks(&q) {
-            Ok(list) => {
+        thread::spawn(move || {
+            let fresh = cached.is_none();
+            let found = match cached {
+                Some(list) => Ok(list),
+                None => music_search::find(&q),
+            };
+            let list = {
+                let mut results = results.lock().unwrap();
+                let mut status = status.lock().unwrap();
                 if gen_ref.load(Ordering::Acquire) != generation {
                     return;
                 }
-                *results.lock().unwrap() = list.clone();
-                *status.lock().unwrap() = if list.is_empty() {
-                    "No encontré resultados. Prueba título y artista."
-                } else {
-                    "Comprueba la portada y el canal antes de descargar."
-                }
-                .into();
-                ctx.request_repaint();
-                let dir = home().join(".cache/teto-player/busquedas");
-                let _ = fs::create_dir_all(&dir);
-                for track in list {
-                    if gen_ref.load(Ordering::Acquire) != generation {
-                        break;
-                    }
-                    let path = dir.join(format!("{}.jpg", track.id));
-                    let bytes = fs::read(&path).ok().or_else(|| {
-                        let o = Command::new("curl")
-                            .args([
-                                "-fsSL",
-                                "--max-time",
-                                "5",
-                                "--max-filesize",
-                                "2097152",
-                                &track.thumbnail,
-                            ])
-                            .output()
-                            .ok()?;
-                        if !o.status.success() {
-                            return None;
+                match found {
+                    Ok(list) if !list.is_empty() => {
+                        if fresh {
+                            recent.lock().unwrap().insert(key, &list);
                         }
-                        Some(o.stdout)
-                    });
-                    if let Some(bytes) = bytes {
-                        if let Ok(img) = image::load_from_memory(&bytes) {
-                            let img = img.thumbnail(192, 192).to_rgba8();
-                            if !path.exists() {
-                                let _ = fs::write(&path, &bytes);
-                            }
-                            let ci = egui::ColorImage::from_rgba_unmultiplied(
-                                [img.width() as usize, img.height() as usize],
-                                img.as_raw(),
-                            );
-                            if tx.send((generation, track.id, ci)).is_err() {
+                        *results = list.clone();
+                        *status = "Comprueba la portada y el canal antes de descargar.".into();
+                        list
+                    }
+                    other => {
+                        *status = other.err().unwrap_or_else(|| {
+                            "No encontré resultados. Prueba título y artista.".into()
+                        });
+                        Vec::new()
+                    }
+                }
+            };
+            ctx.request_repaint();
+            // Publicar la lista antes de las imágenes. Reutilizar las visibles y
+            // limitar la carga simultánea para dejar ancho de banda al audio.
+            let missing: Vec<_> = list
+                .into_iter()
+                .filter(|t| !known.contains(&t.id))
+                .collect();
+            let workers = missing.len().min(3);
+            let jobs = Mutex::new(missing.into_iter());
+            thread::scope(|scope| {
+                for _ in 0..workers {
+                    scope.spawn(|| {
+                        while gen_ref.load(Ordering::Acquire) == generation {
+                            let Some(track) = jobs.lock().unwrap().next() else {
                                 break;
+                            };
+                            if let Some(image) = thumbnail(&track.thumbnail) {
+                                if tx.send((generation, track.id, image)).is_err() {
+                                    break;
+                                }
+                                ctx.request_repaint();
                             }
-                            ctx.request_repaint();
                         }
-                    }
+                    });
                 }
-            }
-            Err(e) => {
-                if gen_ref.load(Ordering::Acquire) == generation {
-                    *status.lock().unwrap() = e;
-                    ctx.request_repaint();
-                }
-            }
+            });
         });
     }
 
@@ -137,9 +210,27 @@ impl Downloader {
         });
     }
 
-    pub(super) fn ui_download(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn music_form(&mut self, ui: &mut egui::Ui) {
+        let open = std::mem::take(&mut self.open_search);
+        egui::CollapsingHeader::new("Agregar música")
+            .id_salt("aur-download-form")
+            .open(open.then_some(true))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("aur-download-content")
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| self.ui_download(ui));
+            });
+    }
+
+    pub(super) fn poll_images(&mut self, ui: &mut egui::Ui) {
         for (generation, id, image) in self.thumb_rx.try_iter() {
             if generation == self.search_gen.load(Ordering::Acquire) {
+                if self.thumbs.len() >= 20 {
+                    let current = self.results.lock().unwrap();
+                    self.thumbs
+                        .retain(|id, _| current.iter().any(|t| &t.id == id));
+                }
                 self.thumbs.insert(
                     id.clone(),
                     ui.ctx().load_texture(
@@ -150,6 +241,9 @@ impl Downloader {
                 );
             }
         }
+    }
+    fn ui_download(&mut self, ui: &mut egui::Ui) {
+        self.poll_images(ui);
         ui.add_space(10.0);
         ui.label(
             egui::RichText::new("NUEVA MÚSICA")
@@ -191,7 +285,12 @@ impl Downloader {
                 ui.horizontal(|ui| {
                     // el botón va primero (a la derecha) para que nunca se salga de la ventana
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if accent_button(ui, "Buscar").clicked() {
+                        let action = if self.is_link() {
+                            "Descargar"
+                        } else {
+                            "Buscar"
+                        };
+                        if accent_button(ui, action).clicked() {
                             go = true;
                         }
                         let r = ui.add(
@@ -208,7 +307,7 @@ impl Downloader {
             });
         if go {
             let q = self.query.trim().to_string();
-            if q.starts_with("http") || q.starts_with("spotify:") {
+            if self.is_link() {
                 self.start_download(q);
             } else {
                 self.start_search(q, ui.ctx());
@@ -325,5 +424,81 @@ impl eframe::App for Downloader {
             ui.separator();
             self.ui_download(ui);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handoff_invalidates_previous_results_without_starting_a_search() {
+        let mut d = Downloader::new();
+        *d.status.lock().unwrap() = "Buscando...".into();
+        d.results.lock().unwrap().push(SearchTrack {
+            title: "Anterior".into(),
+            id: "1".into(),
+            uploader: String::new(),
+            duration: None,
+            thumbnail: String::new(),
+        });
+        d.prepare_query("  Better Together  ");
+        assert!(d.open_search);
+        assert_eq!(d.query, "Better Together");
+        assert!(!d.is_link());
+        assert!(d.status.lock().unwrap().is_empty());
+        assert!(d.results.lock().unwrap().is_empty());
+        assert_eq!(d.search_gen.load(Ordering::Acquire), 1);
+        d.prepare_query("Better Together");
+        assert_eq!(d.search_gen.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn compact_form_shows_the_query_and_action_above_the_player() {
+        let ctx = egui::Context::default();
+        theme(&ctx);
+        configure_fonts(&ctx);
+        let mut d = Downloader::new();
+        d.prepare_query("Better Together");
+        for frame in 0..3 {
+            let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(620., 275.));
+            let input = egui::RawInput {
+                screen_rect: Some(area),
+                time: Some(frame as f64),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| d.music_form(ui));
+            });
+            if frame == 2 {
+                for text in ["Better Together", "Buscar"] {
+                    assert!(
+                        output.shapes.iter().any(|shape| {
+                            let egui::Shape::Text(t) = &shape.shape else {
+                                return false;
+                            };
+                            t.galley.text() == text
+                                && area
+                                    .intersect(shape.clip_rect)
+                                    .contains_rect(t.visual_bounding_rect())
+                        }),
+                        "missing or clipped: {text}"
+                    );
+                }
+            }
+        }
+        assert!(!d.open_search);
+        assert!(d.status.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn preparing_a_link_keeps_the_active_download_visible() {
+        let mut d = Downloader::new();
+        *d.status.lock().unwrap() = "Descargando...".into();
+        for input in ["https://example.org/track", "spotify:track:123"] {
+            d.prepare_query(input);
+            assert!(d.is_link());
+            assert_eq!(*d.status.lock().unwrap(), "Descargando...");
+        }
     }
 }

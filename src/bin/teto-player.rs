@@ -19,16 +19,31 @@ use teto_suite::*;
 mod aur;
 #[path = "teto_player/catalog.rs"]
 mod catalog;
+#[path = "teto_player/engine.rs"]
+mod engine;
+#[path = "teto_player/imports.rs"]
+mod imports;
 #[path = "teto_player/lyrics.rs"]
 mod lyrics;
+#[cfg(test)]
+#[path = "teto_player/mixed_tests.rs"]
+mod mixed_tests;
+#[path = "teto_player/mixer.rs"]
+mod mixer;
 #[path = "teto_player/playback.rs"]
 mod playback;
+#[path = "teto_player/playlist_import.rs"]
+mod playlist_import;
 #[path = "teto_player/queue.rs"]
 mod queue;
+#[path = "teto_player/queue_view.rs"]
+mod queue_view;
 #[path = "teto_player/themes.rs"]
 mod themes;
 #[path = "teto_player/video.rs"]
 mod video;
+#[path = "teto_player/video_replay.rs"]
+mod video_replay;
 #[path = "teto_player/video_source.rs"]
 mod video_source;
 
@@ -42,6 +57,10 @@ mod artwork;
 mod downloads;
 #[path = "teto_player/library_views.rs"]
 mod library_views;
+#[path = "teto_player/offline_save.rs"]
+mod offline_save;
+#[path = "teto_player/online.rs"]
+mod online;
 #[path = "teto_player/video_controller.rs"]
 mod video_controller;
 use artists::*;
@@ -50,6 +69,7 @@ use downloads::Downloader;
 #[derive(PartialEq, Clone)]
 enum View {
     Musica,
+    EnLinea,
     Descargas,
     Reproductor,
     Biblioteca,
@@ -229,6 +249,18 @@ fn searched_artist(path: &Path, cache: &HashMap<String, String>) -> Option<Strin
 
 fn parse_synced_lyrics(text: &str) -> Vec<(f32, String)> {
     let mut output = Vec::new();
+    let offset = text
+        .lines()
+        .find_map(|l| {
+            l.trim()
+                .strip_prefix("[offset:")?
+                .strip_suffix(']')?
+                .trim()
+                .parse::<i32>()
+                .ok()
+        })
+        .unwrap_or(0) as f32
+        / 1000.;
     for line in text.lines() {
         let mut rest = line;
         let mut times = Vec::new();
@@ -252,7 +284,9 @@ fn parse_synced_lyrics(text: &str) -> Vec<(f32, String)> {
             }
         }
         for time in times {
-            output.push((time, rest.trim().to_string()));
+            if time.is_finite() {
+                output.push(((time - offset).max(0.), rest.trim().to_string()));
+            }
         }
     }
     output.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -309,21 +343,6 @@ fn human_size(bytes: u64) -> String {
     } else {
         format!("{} KB", bytes / 1024)
     }
-}
-
-fn rand_below(n: usize) -> usize {
-    if n == 0 {
-        return 0;
-    }
-    let t = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(1) as u64;
-    let mut x = t ^ 0x9E37_79B9_7F4A_7C15;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    (x % n as u64) as usize
 }
 
 // "artista - titulo" -> (artista, titulo). Aguanta " - titulo" y "- titulo".
@@ -405,12 +424,12 @@ fn covers_dir() -> PathBuf {
 }
 
 fn thumb_path(path: &Path) -> PathBuf {
-    covers_dir().join(format!("{}_thumb.jpg", path_key(path)))
+    covers_dir().join(format!("{}_thumb1080.jpg", path_key(path)))
 }
 
 // marca "esta canción no tiene portada" para no volver a intentarlo
 fn thumb_none_path(path: &Path) -> PathBuf {
-    covers_dir().join(format!("{}_none", path_key(path)))
+    covers_dir().join(format!("{}_none1080", path_key(path)))
 }
 
 fn artist_pic_path(artist: &str) -> PathBuf {
@@ -513,26 +532,6 @@ fn mpv_socket() -> PathBuf {
         .join("teto-player-mpv.sock")
 }
 
-// manda un comando a mpv en un hilo (no bloquea la ventana)
-fn mpv_cmd(args: Vec<Value>) {
-    mpv_commands(vec![args]);
-}
-
-fn mpv_commands(commands: Vec<Vec<Value>>) {
-    thread::spawn(move || {
-        use std::io::Write;
-        if let Ok(mut s) = std::os::unix::net::UnixStream::connect(mpv_socket()) {
-            let _ = s.set_write_timeout(Some(Duration::from_millis(500)));
-            for command in commands {
-                let line = format!("{}\n", serde_json::json!({ "command": command }));
-                if s.write_all(line.as_bytes()).is_err() {
-                    break;
-                }
-            }
-        }
-    });
-}
-
 // ---------- memoria: volumen, canción y minuto donde ibas ----------
 fn state_path() -> PathBuf {
     conf_dir().join("teto-player-estado.json")
@@ -552,16 +551,6 @@ fn load_state() -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn save_live_queue(last_saved: &Mutex<String>) {
-    let mut previous = last_saved.lock().unwrap();
-    if let Some(text) = queue::read_live(&mpv_socket(), &music_dir()) {
-        if text != *previous && queue::atomic_write(&queue_path(), &text).is_ok() {
-            *previous = text;
-        }
-    }
-}
-
-// 83 -> "1:23", 3725 -> "1:02:05"
 fn fmt_clock(secs: f32) -> String {
     let s = if secs.is_finite() && secs > 0.0 {
         secs as u32
@@ -574,36 +563,6 @@ fn fmt_clock(secs: f32) -> String {
     } else {
         format!("{m}:{sec:02}")
     }
-}
-
-fn stop_existing_mpv(socket: &Path) -> bool {
-    use std::{io::Write, os::unix::net::UnixStream};
-    let mut player = match UnixStream::connect(socket) {
-        Ok(player) => player,
-        Err(error) => {
-            return matches!(
-                error.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-            )
-        }
-    };
-    if player
-        .set_write_timeout(Some(Duration::from_millis(150)))
-        .is_err()
-        || player.write_all(b"{\"command\":[\"quit\"]}\n").is_err()
-    {
-        return false;
-    }
-    for _ in 0..10 {
-        if let Err(error) = UnixStream::connect(socket) {
-            return matches!(
-                error.kind(),
-                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-            );
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    false
 }
 
 // ---------- botones con iconos dibujados (no dependen de la fuente) ----------
@@ -688,7 +647,7 @@ fn draw_icon(painter: &egui::Painter, icon: Icon, c: egui::Pos2, u: f32, color: 
 }
 
 // botón redondo: crece al pasar el mouse, se achica al apretar.
-// primary = botón principal (relleno rosado); active = encendido (mezclar, repetir, silencio)
+// Los botones principales usan el par de colores elegido en Apariencia.
 fn round_button(
     ui: &mut egui::Ui,
     icon: Icon,
@@ -712,17 +671,17 @@ fn round_button(
     let mix = |a: egui::Color32, b: egui::Color32, t: f32| a.lerp_to_gamma(b, t);
     let (fill, fg) = if primary {
         (
-            mix(aur::colors().ink, aur::colors().bg, hover_t * 0.12),
-            aur::colors().white,
+            mix(accent(), aur::colors().on_accent, hover_t * 0.06),
+            aur::colors().on_accent,
         )
     } else if active {
         (
-            mix(aur::colors().soft, accent(), hover_t * 0.2),
+            mix(aur::colors().white, accent(), 0.22 + hover_t * 0.12),
             aur::colors().ink,
         )
     } else {
         (
-            mix(aur::colors().bg, aur::colors().soft, hover_t),
+            mix(aur::colors().white, aur::colors().soft, hover_t),
             aur::colors().ink,
         )
     };
@@ -1030,6 +989,7 @@ fn video_tools_ready() -> bool {
 enum VideoEvent {
     Source(String, Result<Option<String>, String>),
     Validated(String, Result<PathBuf, String>),
+    Replay(String, Option<u32>),
 }
 
 // =====================================================
@@ -1037,15 +997,16 @@ enum VideoEvent {
 // =====================================================
 struct Player {
     aur: aur::State,
+    online: online::Online,
     downloader: Downloader,
     view: View,
+    before_player: View,
     songs: Vec<PathBuf>,
     filter: String,
     shuffle: bool,
     repeat: bool,
-    muted: bool,
+    mixer: mixer::Mixer,
     volume: f32,
-    child: Option<Child>,
     video_download: Option<Child>,
     video: video::Player,
     video_key: String,
@@ -1072,13 +1033,11 @@ struct Player {
     pending_delete: Option<Vec<PathBuf>>,
     dup_one: Option<PathBuf>,
     msg: Option<(bool, String)>,
-    covers: HashMap<PathBuf, egui::TextureHandle>,
+    covers: HashMap<PathBuf, artwork::Cover>,
     cover_order: VecDeque<PathBuf>,
     covers_missing: HashSet<PathBuf>,
     thumb_tx: mpsc::Sender<(PathBuf, egui::Context)>,
     thumb_pending: HashSet<PathBuf>,
-    background_covers: HashMap<(PathBuf, egui::Color32, bool), egui::TextureHandle>,
-    background_missing: HashSet<PathBuf>,
     artist_pics_pending: HashSet<String>,
     artist_tx: mpsc::Sender<(String, egui::Context)>,
     artist_textures: HashMap<String, egui::TextureHandle>,
@@ -1107,7 +1066,6 @@ struct Player {
     artist_scanning: Arc<AtomicBool>,
     synced_lyrics: Arc<Mutex<Arc<Vec<(f32, String)>>>>,
     position: Arc<Mutex<f32>>,
-    lyrics_visible: Arc<AtomicBool>,
     length: Arc<Mutex<f32>>,
     real_volume: Arc<Mutex<Option<f32>>>,
     pos_clock: Arc<Mutex<Instant>>,
@@ -1127,51 +1085,10 @@ impl Player {
         let now_path = Arc::new(Mutex::new(None));
         let length = Arc::new(Mutex::new(0.0f32));
         let real_volume = Arc::new(Mutex::new(None::<f32>));
+        let online = online::Online::new();
         let position = Arc::new(Mutex::new(0.0f32));
         let pos_clock = Arc::new(Mutex::new(Instant::now()));
         let playing_flag = Arc::new(AtomicBool::new(false));
-        let lyrics_visible = Arc::new(AtomicBool::new(false));
-        {
-            let n = now.clone();
-            let alb = now_album.clone();
-            let np = now_path.clone();
-            let len = length.clone();
-            let volume = real_volume.clone();
-            let pos = position.clone();
-            let clock = pos_clock.clone();
-            let playing = playing_flag.clone();
-            let visible = lyrics_visible.clone();
-            thread::spawn(move || {
-                let saved = Mutex::new(String::new());
-                let mut last_queue = Instant::now() - Duration::from_secs(3);
-                loop {
-                    // Una sola fuente: el socket de este reproductor, nunca otro mpv.
-                    if let Some(s) = playback::read(&mpv_socket()) {
-                        *n.lock().unwrap() = s.now;
-                        *np.lock().unwrap() = s.path;
-                        *alb.lock().unwrap() = s.album;
-                        *len.lock().unwrap() = s.duration;
-                        *volume.lock().unwrap() = s.volume;
-                        *pos.lock().unwrap() = s.position;
-                        *clock.lock().unwrap() = Instant::now();
-                        playing.store(s.playing, Ordering::Release);
-                    } else {
-                        playing.store(false, Ordering::Release);
-                    }
-                    if last_queue.elapsed() > Duration::from_secs(2) {
-                        save_live_queue(&saved);
-                        last_queue = Instant::now();
-                    }
-                    thread::sleep(Duration::from_millis(
-                        if visible.load(Ordering::Acquire) || playing.load(Ordering::Acquire) {
-                            200
-                        } else {
-                            800
-                        },
-                    ));
-                }
-            });
-        }
         // portadas: un solo hilo con ffmpeg
         let (thumb_tx, thumb_rx) = mpsc::channel::<(PathBuf, egui::Context)>();
         thread::spawn(move || {
@@ -1188,7 +1105,7 @@ impl Player {
                             "-frames:v",
                             "1",
                             "-vf",
-                            "crop=min(iw\\,ih):min(iw\\,ih),scale=1024:1024:flags=lanczos",
+                            "crop=min(iw\\,ih):min(iw\\,ih),scale=min(1080\\,iw):min(1080\\,ih):flags=lanczos",
                             "-threads",
                             "1",
                         ])
@@ -1247,18 +1164,19 @@ impl Player {
         let (video_events_tx, video_events_rx) = mpsc::channel();
         let mut me = Self {
             aur: aur::State::load(),
+            online,
             downloader: Downloader::new(),
             view: View::Musica,
+            before_player: View::Musica,
             songs,
             filter: String::new(),
             shuffle: st["shuffle"].as_bool().unwrap_or(false),
             repeat: st["repeat"].as_bool().unwrap_or(false),
-            muted: false,
+            mixer: mixer::Mixer::new(st["volume"].as_f64().unwrap_or(0.7).clamp(0., 1.) as f32),
             volume: st["volume"]
                 .as_f64()
                 .map(|v| (v as f32).clamp(0.0, 1.0))
                 .unwrap_or(0.7),
-            child: None,
             video_download: None,
             video: video::Player::default(),
             video_key: String::new(),
@@ -1290,8 +1208,6 @@ impl Player {
             covers_missing: HashSet::new(),
             thumb_tx,
             thumb_pending: HashSet::new(),
-            background_covers: HashMap::new(),
-            background_missing: HashSet::new(),
             artist_pics_pending: HashSet::new(),
             artist_tx,
             artist_textures: HashMap::new(),
@@ -1320,7 +1236,6 @@ impl Player {
             artist_scanning: Arc::new(AtomicBool::new(false)),
             synced_lyrics: Arc::new(Mutex::new(Arc::new(Vec::new()))),
             position,
-            lyrics_visible,
             length,
             real_volume,
             pos_clock,
@@ -1333,43 +1248,19 @@ impl Player {
             saved_pos: st["position"].as_f64().unwrap_or(0.0) as f32,
         };
         me.refresh_playlists();
-        // Solo un mpv de Teto evita restaurar. Otro reproductor puede estar abierto.
-        let mpv_vivo = std::os::unix::net::UnixStream::connect(mpv_socket()).is_ok();
-        if !mpv_vivo {
-            me.resume_last();
-        }
+        me.resume_last();
         me
-    }
-
-    // abre la última canción, en el minuto donde quedó, en pausa
-    fn resume_last(&mut self) {
-        let saved = fs::read_to_string(queue_path())
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or(Value::Null);
-        let Some(restored) = queue::load(&saved, &music_dir(), self.saved_current.as_deref())
-        else {
-            return;
-        };
-        let name = file_name(&restored.tracks[restored.index]);
-        let start = if self.saved_current.as_deref() == Some(&name) {
-            self.saved_pos
-        } else {
-            0.0
-        };
-        self.start_mpv(
-            restored.tracks,
-            restored.index,
-            start,
-            true,
-            self.shuffle && !restored.exact_order,
-        );
     }
 
     // estado que se guarda cada 2 s (solo si cambió)
     fn save_state(&mut self, current: Option<&Path>) {
-        if let Some(p) = current {
-            self.saved_current = Some(file_name(p));
+        if let Some(key) = self
+            .mixer
+            .current()
+            .map(queue::Item::key)
+            .or_else(|| current.map(file_name))
+        {
+            self.saved_current = Some(key);
             let len = *self.length.lock().unwrap();
             let pos = self.estimated_pos(self.playing_flag.load(Ordering::Acquire));
             self.saved_pos = if len > 0.0 && pos > len - 3.0 {
@@ -1464,7 +1355,7 @@ impl Player {
                 if let Some(f) = self.seek_drag.take() {
                     let target = f * len;
                     self.seek_hold = Some((target, Instant::now()));
-                    mpv_cmd(vec![
+                    self.audio_cmd(vec![
                         Value::from("seek"),
                         Value::from(target as f64),
                         Value::from("absolute"),
@@ -1497,7 +1388,7 @@ impl Player {
             font,
             color,
         );
-        let h = if active { 5.0 } else { 3.0 };
+        let h = if active { 6.0 } else { 4.0 };
         let track = egui::Rect::from_center_size(bar.center(), egui::vec2(bar.width(), h));
         p.rect_filled(track, h / 2.0, aur::colors().border);
         let x = track.left() + track.width() * frac;
@@ -1505,7 +1396,7 @@ impl Player {
             p.rect_filled(
                 egui::Rect::from_min_max(track.min, egui::pos2(x, track.bottom())),
                 h / 2.0,
-                aur::colors().ink,
+                accent(),
             );
         }
         let knob = if active {
@@ -1634,8 +1525,25 @@ impl Player {
         let offline = self.aur.offline;
         let force = std::mem::take(&mut self.lyrics_force_next);
         let ctx = ctx.clone();
+        let remote = self.online.stream.as_ref().map(|s| s.track.clone());
+        let duration = *self.length.lock().unwrap() as f64;
+        if let Some(t) = remote.as_ref().filter(|_| !offline && !force) {
+            if let Some((_, _, found)) = self
+                .online
+                .lyrics
+                .iter()
+                .find(|(id, d, _)| id == &t.id && *d == duration.round() as i32)
+            {
+                let _ = tx.send((generation, found.clone()));
+                return;
+            }
+        }
         thread::spawn(move || {
-            let found = lyrics::load(path.as_deref(), &now, offline, force);
+            let found = if let Some(track) = remote {
+                lyrics::load_online(&track, duration, offline, force)
+            } else {
+                lyrics::load(path.as_deref(), &now, offline, force)
+            };
             if tx.send((generation, found)).is_ok() {
                 ctx.request_repaint();
             }
@@ -1643,79 +1551,19 @@ impl Player {
     }
 
     fn open_lyrics(&mut self) {
+        if !matches!(self.view, View::Letras | View::Reproductor) {
+            self.before_player = self.view.clone();
+        }
         self.aur.entered = Instant::now();
         self.view = View::Letras;
     }
 
     fn open_player(&mut self) {
+        if !matches!(self.view, View::Letras | View::Reproductor) {
+            self.before_player = self.view.clone();
+        }
         self.aur.entered = Instant::now();
         self.view = View::Reproductor;
-    }
-
-    fn play_list(&mut self, list: Vec<PathBuf>, idx: usize) {
-        if list.is_empty() {
-            return;
-        }
-        self.start_mpv(list, idx, 0.0, false, self.shuffle);
-    }
-
-    // start > 1: empieza en ese segundo; paused: queda en pausa
-    fn start_mpv(
-        &mut self,
-        list: Vec<PathBuf>,
-        idx: usize,
-        start: f32,
-        paused: bool,
-        shuffle: bool,
-    ) {
-        if list.is_empty() {
-            return;
-        }
-        if let Some(mut c) = self.child.take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
-        let sock = mpv_socket();
-        if !stop_existing_mpv(&sock) {
-            self.msg = Some((
-                false,
-                "Teto Player no pudo cerrar su sesión anterior de mpv.".into(),
-            ));
-            return;
-        }
-        let idx = idx.min(list.len() - 1);
-        let _ = fs::remove_file(&sock);
-        let mut c = Command::new("mpv");
-        c.args(["--no-video", "--no-terminal", "--script-opts=player=1"])
-            .arg(if shuffle {
-                "--shuffle=yes"
-            } else {
-                "--shuffle=no"
-            })
-            .arg(format!("--volume={}", (self.volume * 100.0) as i32))
-            .arg(format!("--input-ipc-server={}", sock.display()))
-            .arg(format!("--playlist-start={idx}"));
-        if self.repeat {
-            c.arg("--loop-playlist=inf");
-        }
-        if self.muted {
-            c.arg("--mute=yes");
-        }
-        if paused {
-            c.arg("--pause");
-        }
-        for (i, p) in list.iter().enumerate() {
-            if i == idx && start > 1.0 {
-                // la opción --start vale solo para esta canción
-                c.arg("--{")
-                    .arg(format!("--start={start:.1}"))
-                    .arg(p)
-                    .arg("--}");
-            } else {
-                c.arg(p);
-            }
-        }
-        self.child = c.spawn().ok();
     }
 
     fn playlist_songs(&self, name: &str) -> Vec<PathBuf> {
@@ -1792,11 +1640,7 @@ impl Player {
 
 impl eframe::App for Player {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // La cola se guarda continuamente desde el lector de estado de mpv.
-        // El cierre de la ventana no debe bloquearse esperando al socket.
-        if let Some(mut player) = self.child.take() {
-            let _ = player.kill();
-        }
+        self.save_state(None);
         if let Some(mut child) = self.video_download.take() {
             let _ = child.kill();
         }
@@ -1809,13 +1653,15 @@ impl eframe::App for Player {
             return;
         }
         self.aur.theme.update(ctx);
+        self.poll_online(ctx);
         let in_lyrics = matches!(self.view, View::Letras | View::Reproductor);
-        self.lyrics_visible.store(in_lyrics, Ordering::Release);
-        if !in_lyrics && (self.video.running() || self.video_download.is_some()) {
+        if !in_lyrics
+            && (!self.video_key.is_empty() || self.video.running() || self.video_download.is_some())
+        {
             self.stop_video();
         }
         let playing = self.playing_flag.load(Ordering::Acquire);
-        let animated = in_lyrics || matches!(self.view, View::Reproductor);
+        let animated = in_lyrics && ctx.input(|i| i.viewport().focused.unwrap_or(true));
         ctx.request_repaint_after(if playing {
             Duration::from_millis(if animated { 33 } else { 250 })
         } else if animated {
@@ -1850,18 +1696,27 @@ impl eframe::App for Player {
         }
 
         // qué canción suena
-        let now = self.now.lock().unwrap().clone();
+        let now = self
+            .online
+            .stream
+            .as_ref()
+            .map(|s| online::track_name(&s.track))
+            .unwrap_or_else(|| self.now.lock().unwrap().clone());
         let now_path = self.now_path.lock().unwrap().clone();
-        let current: Option<PathBuf> = now_path.filter(|p| p.exists()).or_else(|| {
-            if now.is_empty() {
-                None
-            } else {
-                self.songs
-                    .iter()
-                    .find(|p| now.contains(&song_name(p)))
-                    .cloned()
-            }
-        });
+        let current: Option<PathBuf> = if self.online.stream.is_some() {
+            None
+        } else {
+            now_path.filter(|p| p.exists()).or_else(|| {
+                if now.is_empty() {
+                    None
+                } else {
+                    self.songs
+                        .iter()
+                        .find(|p| now.contains(&song_name(p)))
+                        .cloned()
+                }
+            })
+        };
 
         // el volumen real de mpv (por si lo cambiaste con las teclas Fn): la barra lo sigue
         if self.vol_changed_at.elapsed() > Duration::from_secs(2) {
@@ -1879,13 +1734,13 @@ impl eframe::App for Player {
         }
 
         // la letra se busca sola cuando cambia la canción
-        if in_lyrics && (!now.is_empty() || current.is_some()) {
+        if in_lyrics && (!now.is_empty() || current.is_some()) && !self.mixer.loading {
             let key = format!(
                 "{}:{}",
                 self.aur.offline,
-                current
-                    .as_ref()
-                    .map(|p| p.to_string_lossy().to_string())
+                self.mixer
+                    .current()
+                    .map(queue::Item::key)
                     .unwrap_or_else(|| now.clone())
             );
             if key != self.lyrics_key {
@@ -1908,16 +1763,47 @@ impl eframe::App for Player {
         let lyric_updates: Vec<_> = self.lyrics_rx.try_iter().collect();
         for (generation, found) in lyric_updates {
             if generation == self.lyrics_gen.load(Ordering::Acquire) {
-                *self.synced_lyrics.lock().unwrap() = Arc::new(found.timed);
+                if let Some(s) = self
+                    .online
+                    .stream
+                    .as_ref()
+                    .filter(|_| found.status.contains("LRCLIB"))
+                {
+                    let duration = self.length.lock().unwrap().round() as i32;
+                    self.online.lyrics.retain(|(id, _, _)| id != &s.track.id);
+                    self.online
+                        .lyrics
+                        .push_front((s.track.id.clone(), duration, found.clone()));
+                    self.online.lyrics.truncate(8);
+                }
+                self.mixer.manual = found.manual_timed;
+                let mut timed = found.timed;
+                let mut status = found.status.clone();
+                if timed.is_empty()
+                    && !self.mixer.manual.is_empty()
+                    && self
+                        .mixer
+                        .current()
+                        .is_some_and(|item| self.mixer.offsets.contains_key(&item.key()))
+                {
+                    timed = self.mixer.manual.clone();
+                    status = "Sincronizada · ajuste manual".into();
+                }
+                *self.synced_lyrics.lock().unwrap() = Arc::new(timed);
                 *self.lyrics.lock().unwrap() = found.text;
-                *self.lyrics_status.lock().unwrap() = found.status.clone();
-                self.ensure_instrumental_video(ctx, current.as_deref(), &found.status);
+                *self.lyrics_status.lock().unwrap() = status;
+                if in_lyrics {
+                    self.ensure_instrumental_video(ctx, current.as_deref(), &found.status);
+                }
             }
         }
 
         self.poll_video_download(ctx);
+        self.video.set_paused(!playing);
 
         self.aur_shell(ctx, current.clone(), now.clone(), playing);
+        self.queue_window(ctx);
+        self.import_window(ctx);
 
         // ----- ventana: borrar canción -----
         if let Some(p) = self.confirm.clone() {
@@ -1989,7 +1875,119 @@ impl eframe::App for Player {
     }
 }
 
+fn completed_lyrics<'a>(entries: impl Iterator<Item = &'a str>) -> HashSet<PathBuf> {
+    let mut completed = HashSet::new();
+    for entry in entries {
+        let Ok(record) = serde_json::from_str::<Value>(entry) else {
+            continue;
+        };
+        let (Some(path), Some(status)) = (record["archivo"].as_str(), record["estado"].as_str())
+        else {
+            continue;
+        };
+        let status = status.split(" · ").next().unwrap_or_default();
+        if matches!(
+            status,
+            "Sincronizada" | "Sin sincronización" | "Instrumental" | "No disponible"
+        ) {
+            completed.insert(PathBuf::from(path));
+        } else {
+            completed.remove(Path::new(path));
+        }
+    }
+    completed
+}
+
+#[test]
+fn lyrics_resume_retries_network_errors_and_ignores_partial_lines() {
+    let entries = [
+        r#"{"archivo":"hecha.mp3","estado":"Sincronizada · LRCLIB · guardada"}"#,
+        r#"{"archivo":"reintentar.mp3","estado":"Sin sincronización · LRCLIB"}"#,
+        r#"{"archivo":"reintentar.mp3","estado":"Error de conexión"}"#,
+        r#"{"archivo":"sin_letra.mp3","estado":"No disponible"}"#,
+        r#"{"archivo":"rota.mp3""#,
+    ];
+    assert_eq!(
+        completed_lyrics(entries.into_iter()),
+        HashSet::from([PathBuf::from("hecha.mp3"), PathBuf::from("sin_letra.mp3")])
+    );
+}
+
+fn review_library_lyrics(limit: Option<usize>, resume: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let songs = list_songs();
+    let report = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("cacheteto/auditoria-letras.jsonl");
+    fs::create_dir_all(report.parent().unwrap())?;
+    let (completed, needs_newline) = if resume {
+        match fs::read(&report) {
+            Ok(previous) => (
+                completed_lyrics(String::from_utf8_lossy(&previous).lines()),
+                previous.last().is_some_and(|byte| *byte != b'\n'),
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (HashSet::new(), false),
+            Err(error) => return Err(error),
+        }
+    } else {
+        (HashSet::new(), false)
+    };
+    let mut verified = songs
+        .iter()
+        .filter(|path| completed.contains(*path))
+        .count();
+    if resume {
+        println!(
+            "{verified}/{} · Resultados del registro previo",
+            songs.len()
+        );
+    }
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(report)?;
+    if needs_newline {
+        // Separa el próximo registro de una escritura anterior interrumpida.
+        writeln!(file)?;
+    }
+    let mut failures = 0;
+    for (index, path) in songs
+        .iter()
+        .filter(|path| !completed.contains(*path))
+        .take(limit.unwrap_or(usize::MAX))
+        .enumerate()
+    {
+        let found = lyrics::load(Some(path), "", false, false);
+        let entry = serde_json::json!({"archivo":path,"estado":found.status,"revisado":now_secs()});
+        writeln!(file, "{entry}")?;
+        file.flush()?;
+        if found.status == "Error de conexión" {
+            failures += 1;
+        } else {
+            failures = 0;
+            verified += 1;
+        }
+        let progress = if resume { verified } else { index + 1 };
+        println!("{progress}/{} · {}", songs.len(), found.status);
+        if failures >= 3 {
+            return Err(std::io::Error::other(
+                "Se detuvo tras tres errores de conexión; vuelve a ejecutarlo para reanudar.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn main() -> eframe::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(index) = args.iter().position(|a| a == "--revisar-letras") {
+        std::env::set_var("LAYER_BATCH_LETRAS", "1");
+        let limit = args.get(index + 1).and_then(|s| s.parse::<usize>().ok());
+        let resume = args.iter().any(|arg| arg == "--pendientes");
+        if let Err(e) = review_library_lyrics(limit, resume) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--descargas") {
         let options = eframe::NativeOptions {
             // En Wayland el último SwapBuffers con VSync puede esperar un
@@ -2013,6 +2011,24 @@ fn main() -> eframe::Result<()> {
             }),
         );
     }
+    // No abrir otro motor ni escribir sobre la cola de una sesión existente.
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(mpv_socket().with_file_name("layer-player.lock"))
+        .ok();
+    if lock.as_ref().is_some_and(|f| f.try_lock().is_err())
+        || std::os::unix::net::UnixStream::connect(mpv_socket()).is_ok()
+    {
+        eprintln!("Layer ya está abierto.");
+        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            let _ = Command::new("hyprctl")
+                .args(["dispatch", "hl.dsp.focus({window=\"class:^(layer)$\"})"])
+                .status();
+        }
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         vsync: false,
         viewport: egui::ViewportBuilder::default()
@@ -2029,7 +2045,20 @@ fn main() -> eframe::Result<()> {
             configure_fonts(&cc.egui_ctx);
             let mut player = Player::new();
             match std::env::var("TETO_VIEW").ok().as_deref() {
+                Some("en-linea") if !player.aur.offline => player.view = View::EnLinea,
+                Some(v) if v.starts_with("en-linea:") && !player.aur.offline => {
+                    player.filter = v["en-linea:".len()..].to_string();
+                    player.online_search(&cc.egui_ctx);
+                }
                 Some("biblioteca") => player.view = View::Biblioteca,
+                Some("cola") => {
+                    player.view = View::Biblioteca;
+                    player.mixer.open = true;
+                }
+                Some("importar") => {
+                    player.view = View::Biblioteca;
+                    player.mixer.imports.open = true;
+                }
                 Some("artistas") => player.view = View::Artistas,
                 Some("albumes") => player.view = View::Albumes,
                 Some("descargas") => player.view = View::Descargas,
@@ -2045,7 +2074,6 @@ fn main() -> eframe::Result<()> {
                 _ => {}
             }
             if std::env::var("TETO_VIEW").ok().as_deref() == Some("letras") {
-                player.view = View::Letras;
                 player.open_lyrics();
             }
             Ok(Box::new(player))

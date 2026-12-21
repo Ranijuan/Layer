@@ -2,7 +2,7 @@
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command, time::UNIX_EPOCH};
 
-fn youtube_url(text: &str) -> Option<String> {
+pub(super) fn youtube_url(text: &str) -> Option<String> {
     let value = text.trim();
     let rest = value.strip_prefix("https://")?;
     let (host, tail) = rest.split_once('/')?;

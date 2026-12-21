@@ -1,108 +1,171 @@
-use serde_json::{json, Value};
-use std::{
-    fs,
-    io::{BufRead, BufReader, Read, Write},
-    os::unix::net::UnixStream,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+//! Cola mixta. Solo se guardan nombres locales e identificadores de YouTube.
+use super::*;
+use serde_json::json;
+use std::hash::{BuildHasher, RandomState};
 
-const MAX_REPLY: u64 = 4 * 1024 * 1024;
-
-pub(super) struct ResumeQueue {
-    pub tracks: Vec<PathBuf>,
-    pub index: usize,
-    pub exact_order: bool,
+#[derive(Debug, Clone)]
+pub enum Item {
+    Local(PathBuf),
+    Video(SearchTrack),
 }
-
-fn from_live(playlist: &[Value], root: &Path) -> Option<Value> {
-    let resolved_root = root.canonicalize().ok()?;
-    let current = playlist.iter().find(|item| item["current"] == true)?;
-    // Cuando mpv está saltando a otra canción, espera una lectura estable.
-    if current["playing"] != true {
-        return None;
+impl Item {
+    pub fn label(&self) -> String {
+        match self {
+            Self::Local(p) => song_name(p),
+            Self::Video(t) => online::track_name(t),
+        }
     }
-    let tracks = playlist
-        .iter()
-        .map(|item| {
-            let path = Path::new(item["filename"].as_str()?);
-            let parent = path.parent()?;
-            if parent != root
-                && parent != resolved_root
-                && parent.canonicalize().ok()? != resolved_root
-            {
+    pub fn key(&self) -> String {
+        match self {
+            Self::Local(p) => file_name(p),
+            Self::Video(t) => format!("yt:{}", t.id),
+        }
+    }
+    pub fn available(&self, offline: bool) -> bool {
+        match self {
+            Self::Local(p) => p.is_file(),
+            Self::Video(_) => !offline,
+        }
+    }
+    pub fn encode(&self) -> Value {
+        match self {
+            Self::Local(p) => json!(file_name(p)),
+            Self::Video(t) => {
+                json!({"youtube":t.id,"title":t.title,"artist":t.uploader,"duration":t.duration})
+            }
+        }
+    }
+    pub fn parse(v: &Value, root: &Path) -> Option<Self> {
+        if let Some(name) = v.as_str() {
+            let path = Path::new(name);
+            if path.file_name()?.to_str()? != name {
                 return None;
             }
-            Some(path.file_name()?.to_str()?)
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let index = playlist.iter().position(|item| item["current"] == true)?;
-    Some(json!({"tracks": tracks, "index": index}))
+            let path = root.join(name);
+            return path.is_file().then_some(Self::Local(path));
+        }
+        let id = v["youtube"].as_str()?;
+        let track = SearchTrack {
+            title: v["title"].as_str()?.into(),
+            id: id.into(),
+            uploader: v["artist"].as_str()?.into(),
+            duration: v["duration"].as_f64(),
+            thumbnail: format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
+        };
+        online::watch_url(&track)?;
+        Some(Self::Video(track))
+    }
 }
 
-pub(super) fn read_live(socket: &Path, root: &Path) -> Option<String> {
-    let mut client = UnixStream::connect(socket).ok()?;
-    let timeout = Some(Duration::from_millis(150));
-    client.set_read_timeout(timeout).ok()?;
-    client.set_write_timeout(timeout).ok()?;
-    client
-        .write_all(b"{\"command\":[\"get_property\",\"playlist\"],\"request_id\":1}\n")
-        .ok()?;
-    for reply in BufReader::new(client.take(MAX_REPLY)).split(b'\n').take(20) {
-        let reply: Value = serde_json::from_slice(&reply.ok()?).ok()?;
-        if reply["request_id"] == 1 {
-            if reply["error"] != "success" {
-                return None;
+#[derive(Default, Clone)]
+pub struct Queue {
+    pub tracks: Vec<Item>,
+    pub current: Option<usize>,
+    pub priority: usize,
+    original: Option<Vec<Item>>,
+}
+
+pub fn shuffle<T>(items: &mut [T]) {
+    let random = RandomState::new();
+    for i in (1..items.len()).rev() {
+        let j = ((random.hash_one(i) as u128 * (i + 1) as u128) >> 64) as usize;
+        items.swap(i, j);
+    }
+}
+
+impl Queue {
+    pub fn next_index(&self) -> usize {
+        self.current.map_or(0, |i| i + 1)
+    }
+    pub fn enqueue(&mut self, item: Item, next: bool) {
+        let idx = if next {
+            self.next_index() + self.priority
+        } else {
+            self.tracks.len()
+        };
+        if let Some(order) = &mut self.original {
+            order.insert(idx, item.clone());
+        }
+        self.tracks.insert(idx, item);
+        if next {
+            self.priority += 1;
+        }
+    }
+    pub fn select(&mut self, i: usize) {
+        if i == self.next_index() {
+            self.priority = self.priority.saturating_sub(1);
+        } else if self.current != Some(i) {
+            self.priority = 0;
+        }
+        if let Some(order) = &mut self.original {
+            let key = self.tracks[i].key();
+            if let Some(j) = (i..order.len()).find(|&j| order[j].key() == key) {
+                let item = order.remove(j);
+                order.insert(i, item);
+            } else {
+                self.original = None;
             }
-            return from_live(reply["data"].as_array()?, root).map(|queue| queue.to_string());
+        }
+        self.current = Some(i);
+    }
+    pub fn rearranged(&mut self) {
+        self.original = None;
+        self.priority = 0;
+    }
+    pub fn randomize(&mut self, on: bool) {
+        let start = self.next_index() + self.priority;
+        if on {
+            if self.original.is_none() {
+                self.original = Some(self.tracks.clone());
+            }
+            shuffle(&mut self.tracks[start..]);
+        } else if let Some(order) = self.original.take() {
+            self.tracks = order;
         }
     }
-    None
-}
-
-pub(super) fn load(saved: &Value, root: &Path, last_name: Option<&str>) -> Option<ResumeQueue> {
-    let exact_order = saved.is_object();
-    let names = if exact_order { &saved["tracks"] } else { saved };
-    let saved_index = saved["index"].as_u64();
-    let mut tracks = Vec::new();
-    let mut index = None;
-    let mut matching_name = None;
-    for (i, name) in names.as_array().into_iter().flatten().enumerate() {
-        let Some(name) = name.as_str() else { continue };
-        let path = Path::new(name);
-        if path.file_name().and_then(|p| p.to_str()) != Some(name) {
-            continue;
-        }
-        let track = root.join(path);
-        if !track.is_file() {
-            continue;
-        }
-        if saved_index == Some(i as u64) {
-            index = Some(tracks.len());
-        }
-        if matching_name.is_none() && last_name == Some(name) {
-            matching_name = Some(tracks.len());
-        }
-        tracks.push(track);
+    pub fn encode(&self) -> Value {
+        let tracks: Vec<_> = self.tracks.iter().map(Item::encode).collect();
+        json!({"tracks":tracks,"index":self.current,"priority":self.priority})
     }
-    if let Some(index) = index.or(matching_name) {
-        return Some(ResumeQueue {
-            tracks,
-            index,
-            exact_order,
-        });
+    pub fn load(saved: &Value, root: &Path, last: Option<&str>) -> Self {
+        let mut queue = Self::default();
+        let tracks = if saved.is_array() {
+            saved
+        } else {
+            &saved["tracks"]
+        };
+        let mut fallback = None;
+        let mut pending = 0;
+        let requested = saved["index"].as_u64().map(|i| i as usize);
+        for (i, value) in tracks.as_array().into_iter().flatten().enumerate() {
+            let Some(item) = Item::parse(value, root) else {
+                continue;
+            };
+            let pos = queue.tracks.len();
+            if Some(i) == requested {
+                queue.current = Some(pos);
+            }
+            if fallback.is_none() && Some(item.key().as_str()) == last {
+                fallback = Some(pos);
+            }
+            let start = requested.map_or(0, |i| i.saturating_add(1));
+            if i >= start && i - start < (saved["priority"].as_u64().unwrap_or(0) as usize) {
+                pending += 1;
+            }
+            queue.tracks.push(item);
+        }
+        if !saved.is_object() || requested.is_some() {
+            queue.current = queue.current.or(fallback);
+            if queue.tracks.is_empty() {
+                if let Some(item) = last.and_then(|name| Item::parse(&json!(name), root)) {
+                    queue.tracks.push(item);
+                    queue.current = Some(0);
+                }
+            }
+        }
+        queue.priority = pending.min(queue.tracks.len() - queue.next_index());
+        queue
     }
-    let name = last_name?;
-    let path = Path::new(name);
-    if path.file_name().and_then(|p| p.to_str()) != Some(name) {
-        return None;
-    }
-    let track = root.join(path);
-    track.is_file().then(|| ResumeQueue {
-        tracks: vec![track],
-        index: 0,
-        exact_order: false,
-    })
 }
 
 pub(super) fn atomic_write(path: &Path, text: &str) -> std::io::Result<()> {
@@ -113,50 +176,55 @@ pub(super) fn atomic_write(path: &Path, text: &str) -> std::io::Result<()> {
     fs::write(&tmp, text)?;
     fs::rename(&tmp, path)
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // El propio código fuente sirve como archivo local existente para las pruebas del formato.
-    fn fixture() -> (PathBuf, &'static str) {
-        (
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bin/teto_player"),
-            "queue.rs",
-        )
+    fn item(name: &str) -> Item {
+        Item::Local(PathBuf::from(name))
     }
-
     #[test]
-    fn restores_the_exact_occurrence_after_skipping_missing_files() {
-        let (root, song) = fixture();
-        let saved = json!({"tracks": ["missing.mp3", song, "../teto-player.rs", song], "index": 3});
-        let queue = load(&saved, &root, Some(song)).unwrap();
-        assert_eq!(queue.tracks, vec![root.join(song), root.join(song)]);
-        assert_eq!(queue.index, 1);
-        assert!(queue.exact_order);
-    }
-
-    #[test]
-    fn restores_existing_legacy_state() {
-        let (root, song) = fixture();
-        let queue = load(&json!(["missing.mp3", song]), &root, Some(song)).unwrap();
-        assert_eq!(queue.tracks, vec![root.join(song)]);
-        assert_eq!(queue.index, 0);
-        assert!(!queue.exact_order);
-    }
-
-    #[test]
-    fn transition_does_not_replace_the_last_stable_snapshot() {
-        let (root, song) = fixture();
-        let file = root.join(song);
-        let first = json!({"filename": file, "playing": true});
-        let second = json!({"filename": file, "current": true});
-        assert!(from_live(&[first, second], &root).is_none());
-        let stable =
-            json!([{"filename": file}, {"filename": file, "current": true, "playing": true}]);
+    fn mixed_resume_preserves_exact_occurrence_and_rejects_bad_paths() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bin/teto_player");
+        let saved = json!({"tracks":["missing.mp3","queue.rs","../teto-player.rs",{"youtube":"sMcWOaJFuw0","artist":"Kevin","title":"Carefree"},"queue.rs",{"youtube":"bad?x","title":"x","artist":"x"}],"index":4});
+        let q = Queue::load(&saved, &root, Some("queue.rs"));
+        assert_eq!(q.tracks.len(), 3);
+        assert_eq!(q.current, Some(2));
         assert_eq!(
-            from_live(stable.as_array().unwrap(), &root),
-            Some(json!({"tracks": [song, song], "index": 1}))
+            Queue::load(&q.encode(), &root, None).tracks[1].key(),
+            "yt:sMcWOaJFuw0"
         );
+        assert_eq!(
+            Queue::load(&json!(["queue.rs"]), &root, Some("queue.rs")).current,
+            Some(0)
+        );
+    }
+    #[test]
+    fn up_next_is_fifo_and_shuffling_preserves_it() {
+        let mut q = Queue::default();
+        for name in ["A", "B", "C", "D"] {
+            q.enqueue(item(name), false);
+        }
+        q.select(0);
+        q.enqueue(item("X"), true);
+        q.enqueue(item("Y"), true);
+        q.randomize(true);
+        q.select(1);
+        assert_eq!(q.tracks[2].key(), "Y");
+        assert_eq!(q.priority, 1);
+        q.randomize(false);
+        assert_eq!(
+            q.tracks.iter().map(Item::key).collect::<Vec<_>>(),
+            ["A", "X", "Y", "B", "C", "D"]
+        );
+    }
+    #[test]
+    fn permutations_include_all_songs_once() {
+        for n in [0, 1, 2, 15, 1000] {
+            let mut v: Vec<_> = (0..n).collect();
+            let original = v.clone();
+            shuffle(&mut v);
+            v.sort();
+            assert_eq!(v, original);
+        }
     }
 }
