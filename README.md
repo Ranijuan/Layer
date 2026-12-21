@@ -8,10 +8,18 @@ Elige tu sistema operativo:
 
 | Plataforma | Descarga / Instalación | Estado |
 | --- | --- | --- |
-| **Arch Linux** | [Instalación con `./install.sh`](#arch-linux) | Soportado |
-| **Windows 10 / 11 (x64)** | [Descargar `Layer-windows-x64.zip`](https://github.com/Ranijuan/Layer/releases/latest/download/Layer-windows-x64.zip) · [Ver Releases](https://github.com/Ranijuan/Layer/releases/latest) | Experimental (portable) |
+| **Arch Linux (x86_64)** | [Descargar `Layer-0.3.0-linux-x86_64.tar.xz`](https://github.com/Ranijuan/Layer/releases/download/v0.3.0/Layer-0.3.0-linux-x86_64.tar.xz) · [Ver release v0.3.0](https://github.com/Ranijuan/Layer/releases/tag/v0.3.0) | Portable (sin dependencias) |
+| **Windows 10 / 11 (x64)** | [Descargar `Layer-windows-x64.zip`](https://github.com/Ranijuan/Layer/releases/latest/download/Layer-windows-x64.zip) · [Ver release v0.3.1](https://github.com/Ranijuan/Layer/releases/tag/v0.3.1) | Portable experimental (sin dependencias) |
 
-### Arch Linux
+### Arch Linux (Portable, recomendado)
+
+1. Descarga [`Layer-0.3.0-linux-x86_64.tar.xz`](https://github.com/Ranijuan/Layer/releases/download/v0.3.0/Layer-0.3.0-linux-x86_64.tar.xz) y extrae la carpeta completa.
+2. Abre la carpeta `Layer` y haz doble clic en **`Layer`** (conserva la carpeta `recursos/` junto al ejecutable).
+
+Incluye MPV, FFmpeg, FFprobe, curl, yt-dlp y Deno: no necesitas compilar ni instalar programas previos (solo un escritorio Linux x86_64 con glibc ≥ 2.35, OpenGL/EGL y audio).
+
+<details>
+<summary>Compilar desde código fuente en Arch Linux (<code>./install.sh</code>)</summary>
 
 Necesitas Rust/Cargo, MPV, FFmpeg, yt-dlp y curl. Instálalos con el gestor de paquetes que prefieras; el instalador de Layer no ejecuta `sudo` ni modifica servicios del sistema.
 
@@ -24,6 +32,8 @@ Desde la carpeta del proyecto:
 El instalador compila `teto-player` y lo instala como `~/.local/bin/layer`. También crea un lanzador en `~/.local/share/applications/layer.desktop` y respalda los archivos existentes antes de sustituirlos. Para usar otra ubicación absoluta, define `LAYER_INSTALL_PREFIX` antes de ejecutarlo.
 
 La biblioteca predeterminada es `~/Music/ALARMA-TETO`; se puede seleccionar otra con `TETO_MUSIC_DIR`. Actualmente se indexan archivos MP3 del directorio principal. Los videos descargados se guardan en `cacheteto/videos` dentro de la carpeta del proyecto: conserva esa carpeta de código después de compilar.
+
+</details>
 
 ### Windows 10 / 11 (Portable)
 
