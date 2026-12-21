@@ -1,4 +1,4 @@
-// Código compartido entre ALARMA TETO y TETO PLAYER
+// Código compartido de Layer
 use std::{
     collections::HashSet,
     fs,
@@ -27,9 +27,9 @@ pub fn home() -> PathBuf {
     }
     PathBuf::from(std::env::var("HOME").unwrap_or_default())
 }
-// Carpeta de música. Si existe TETO_MUSIC_DIR se usa esa; si no, ~/Music/ALARMA-TETO.
+// Carpeta de música. Si existe LAYER_MUSIC_DIR se usa esa; si no, ~/Music/Layer.
 pub fn music_dir() -> PathBuf {
-    music_dir_from(std::env::var("TETO_MUSIC_DIR").ok())
+    music_dir_from(std::env::var("LAYER_MUSIC_DIR").ok())
 }
 fn music_dir_from(custom: Option<String>) -> PathBuf {
     match custom
@@ -40,7 +40,7 @@ fn music_dir_from(custom: Option<String>) -> PathBuf {
         Some("~") => home(),
         Some(path) if path.starts_with("~/") => home().join(&path[2..]),
         Some(path) => PathBuf::from(path),
-        None => home().join("Music/ALARMA-TETO"),
+        None => home().join("Music/Layer"),
     }
 }
 
@@ -50,18 +50,18 @@ mod music_dir_tests {
 
     #[test]
     fn music_dir_default_and_custom() {
-        assert_eq!(music_dir_from(None), home().join("Music/ALARMA-TETO"));
+        assert_eq!(music_dir_from(None), home().join("Music/Layer"));
         assert_eq!(
             music_dir_from(Some("".into())),
-            home().join("Music/ALARMA-TETO")
+            home().join("Music/Layer")
         );
         assert_eq!(
             music_dir_from(Some("  ".into())),
-            home().join("Music/ALARMA-TETO")
+            home().join("Music/Layer")
         );
         assert_eq!(
-            music_dir_from(Some("/tmp/teto-test/Music".into())),
-            PathBuf::from("/tmp/teto-test/Music")
+            music_dir_from(Some("/tmp/layer-test/Music".into())),
+            PathBuf::from("/tmp/layer-test/Music")
         );
         assert_eq!(
             music_dir_from(Some(" ~/Music/example ".into())),
@@ -82,7 +82,7 @@ pub fn conf_dir() -> PathBuf {
     }
     #[cfg(not(windows))]
     {
-        home().join(".config/alarma-teto")
+        home().join(".config/layer")
     }
 }
 
@@ -237,69 +237,6 @@ pub fn spawn_detached(mut cmd: Command) {
     }
 }
 
-// ---------- alarmas ----------
-#[derive(Clone, PartialEq)]
-pub struct Alarm {
-    pub hour: u32,
-    pub min: u32,
-    pub enabled: bool,
-    pub days: u8,     // bits: lunes=0 ... domingo=6
-    pub song: String, // nombre de archivo; vacío = todas (aleatorio)
-    pub label: String,
-}
-
-impl Alarm {
-    pub fn new() -> Self {
-        Self {
-            hour: 6,
-            min: 30,
-            enabled: true,
-            days: 127,
-            song: String::new(),
-            label: "Alarma".into(),
-        }
-    }
-}
-
-pub fn load_alarms() -> Vec<Alarm> {
-    let s = fs::read_to_string(conf_dir().join("alarms.conf")).unwrap_or_default();
-    s.lines()
-        .filter_map(|l| {
-            let p: Vec<&str> = l.split('\t').collect();
-            if p.len() < 6 {
-                return None;
-            }
-            Some(Alarm {
-                hour: p[0].parse().ok()?,
-                min: p[1].parse().ok()?,
-                enabled: p[2] == "1",
-                days: p[3].parse().unwrap_or(127),
-                song: p[4].to_string(),
-                label: p[5].to_string(),
-            })
-        })
-        .collect()
-}
-
-pub fn save_alarms(v: &[Alarm]) {
-    let _ = fs::create_dir_all(conf_dir());
-    let s: String = v
-        .iter()
-        .map(|a| {
-            format!(
-                "{}\t{}\t{}\t{}\t{}\t{}\n",
-                a.hour,
-                a.min,
-                if a.enabled { 1 } else { 0 },
-                a.days,
-                a.song.replace('\t', " "),
-                a.label.replace(['\t', '\n'], " ")
-            )
-        })
-        .collect();
-    let _ = fs::write(conf_dir().join("alarms.conf"), s);
-}
-
 // ---------- internet (yt-dlp) ----------
 #[derive(Clone, Debug)]
 pub struct SearchTrack {
@@ -395,8 +332,8 @@ mod search_tests {
             "ytsearch10:Harvey Her's"
         );
         assert_eq!(
-            super::search_target("Kasane Teto Override"),
-            "ytsearch10:Kasane Teto Override"
+            super::search_target("Roar Override"),
+            "ytsearch10:Roar Override"
         );
     }
 }
@@ -465,9 +402,9 @@ fn norm_name(s: &str) -> String {
         .collect()
 }
 
-// cuántas canciones se bajan a la vez (2 a 8). Se cambia con la variable TETO_HILOS.
+// cuántas canciones se bajan a la vez (2 a 8). Se cambia con la variable LAYER_HILOS.
 fn download_workers() -> usize {
-    std::env::var("TETO_HILOS")
+    std::env::var("LAYER_HILOS")
         .ok()
         .and_then(|v| v.trim().parse::<usize>().ok())
         .unwrap_or(4)

@@ -8,7 +8,7 @@ pub(super) fn video_enabled(mode: usize, no_lyrics: bool, selected: bool) -> boo
 impl Player {
     pub(super) fn video_path(key: &str) -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("cacheteto/videos")
+            .join("cache-layer/videos")
             .join(format!("{key}.mp4"))
     }
 

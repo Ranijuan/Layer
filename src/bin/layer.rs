@@ -13,55 +13,55 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use teto_suite::*;
+use layer::*;
 
-#[path = "teto_player/aur.rs"]
+#[path = "layer/aur.rs"]
 mod aur;
-#[path = "teto_player/catalog.rs"]
+#[path = "layer/catalog.rs"]
 mod catalog;
-#[path = "teto_player/engine.rs"]
+#[path = "layer/engine.rs"]
 mod engine;
-#[path = "teto_player/imports.rs"]
+#[path = "layer/imports.rs"]
 mod imports;
-#[path = "teto_player/lyrics.rs"]
+#[path = "layer/lyrics.rs"]
 mod lyrics;
 #[cfg(test)]
-#[path = "teto_player/mixed_tests.rs"]
+#[path = "layer/mixed_tests.rs"]
 mod mixed_tests;
-#[path = "teto_player/mixer.rs"]
+#[path = "layer/mixer.rs"]
 mod mixer;
-#[path = "teto_player/playback.rs"]
+#[path = "layer/playback.rs"]
 mod playback;
-#[path = "teto_player/playlist_import.rs"]
+#[path = "layer/playlist_import.rs"]
 mod playlist_import;
-#[path = "teto_player/queue.rs"]
+#[path = "layer/queue.rs"]
 mod queue;
-#[path = "teto_player/queue_view.rs"]
+#[path = "layer/queue_view.rs"]
 mod queue_view;
-#[path = "teto_player/themes.rs"]
+#[path = "layer/themes.rs"]
 mod themes;
-#[path = "teto_player/video.rs"]
+#[path = "layer/video.rs"]
 mod video;
-#[path = "teto_player/video_replay.rs"]
+#[path = "layer/video_replay.rs"]
 mod video_replay;
-#[path = "teto_player/video_source.rs"]
+#[path = "layer/video_source.rs"]
 mod video_source;
 
-#[path = "teto_player/artist_views.rs"]
+#[path = "layer/artist_views.rs"]
 mod artist_views;
-#[path = "teto_player/artists.rs"]
+#[path = "layer/artists.rs"]
 mod artists;
-#[path = "teto_player/artwork.rs"]
+#[path = "layer/artwork.rs"]
 mod artwork;
-#[path = "teto_player/downloads.rs"]
+#[path = "layer/downloads.rs"]
 mod downloads;
-#[path = "teto_player/library_views.rs"]
+#[path = "layer/library_views.rs"]
 mod library_views;
-#[path = "teto_player/offline_save.rs"]
+#[path = "layer/offline_save.rs"]
 mod offline_save;
-#[path = "teto_player/online.rs"]
+#[path = "layer/online.rs"]
 mod online;
-#[path = "teto_player/video_controller.rs"]
+#[path = "layer/video_controller.rs"]
 mod video_controller;
 use artists::*;
 use downloads::Downloader;
@@ -223,7 +223,7 @@ fn clean_artist_query(title: &str) -> String {
 }
 
 fn artist_cache_path() -> PathBuf {
-    home().join(".cache/teto-player/artistas.json")
+    home().join(".cache/layer/artistas.json")
 }
 
 fn load_artist_cache() -> HashMap<String, String> {
@@ -398,12 +398,12 @@ mod more_tests {
     #[test]
     fn splits_now() {
         assert_eq!(
-            split_now("- Teto - Hola"),
-            ("Teto".to_string(), "Hola".to_string())
+            split_now("- Demo - Hola"),
+            ("Demo".to_string(), "Hola".to_string())
         );
         assert_eq!(
-            split_now("Teto - Hola"),
-            ("Teto".to_string(), "Hola".to_string())
+            split_now("Demo - Hola"),
+            ("Demo".to_string(), "Hola".to_string())
         );
         assert_eq!(
             split_now("- Solo titulo"),
@@ -420,7 +420,7 @@ fn path_key(path: &Path) -> String {
 }
 
 fn covers_dir() -> PathBuf {
-    home().join(".cache/teto-player/covers")
+    home().join(".cache/layer/covers")
 }
 
 fn thumb_path(path: &Path) -> PathBuf {
@@ -440,13 +440,13 @@ fn artist_pic_path(artist: &str) -> PathBuf {
         key
     };
     home()
-        .join(".cache/teto-player/artistas")
+        .join(".cache/layer/artistas")
         .join(format!("{key}.jpg"))
 }
 
 fn artist_legacy_pic_path(artist: &str) -> PathBuf {
     home()
-        .join(".cache/teto-player/artistas")
+        .join(".cache/layer/artistas")
         .join(format!("{}.jpg", path_key(Path::new(artist))))
 }
 
@@ -535,7 +535,7 @@ fn mpv_socket() -> PathBuf {
         std::env::var_os("XDG_RUNTIME_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/tmp"))
-            .join("teto-player-mpv.sock")
+            .join("layer-mpv.sock")
     }
 }
 
@@ -552,10 +552,10 @@ fn layer_lock_path() -> PathBuf {
 
 // ---------- memoria: volumen, canción y minuto donde ibas ----------
 fn state_path() -> PathBuf {
-    conf_dir().join("teto-player-estado.json")
+    conf_dir().join("layer-estado.json")
 }
 fn queue_path() -> PathBuf {
-    conf_dir().join("teto-player-cola.json")
+    conf_dir().join("layer-cola-actual.json")
 }
 
 fn write_atomic(path: &Path, text: &str) {
@@ -752,7 +752,7 @@ struct AlbumEntry {
 }
 
 fn albumes_dir() -> PathBuf {
-    home().join(".cache/teto-player/albumes")
+    home().join(".cache/layer/albumes")
 }
 
 fn album_key(artist: &str, album: &str) -> String {
@@ -772,7 +772,7 @@ fn album_info_path(artist: &str, album: &str) -> PathBuf {
 }
 
 fn song_albums_path() -> PathBuf {
-    home().join(".cache/teto-player/albumes_canciones.json")
+    home().join(".cache/layer/albumes_canciones.json")
 }
 
 fn load_song_albums() -> HashMap<String, (String, u64)> {
@@ -1930,7 +1930,7 @@ fn lyrics_resume_retries_network_errors_and_ignores_partial_lines() {
 fn review_library_lyrics(limit: Option<usize>, resume: bool) -> std::io::Result<()> {
     use std::io::Write;
     let songs = list_songs();
-    let report = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("cacheteto/auditoria-letras.jsonl");
+    let report = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("cache-layer/auditoria-letras.jsonl");
     fs::create_dir_all(report.parent().unwrap())?;
     let (completed, needs_newline) = if resume {
         match fs::read(&report) {
@@ -2058,7 +2058,7 @@ fn main() -> eframe::Result<()> {
             theme(&cc.egui_ctx);
             configure_fonts(&cc.egui_ctx);
             let mut player = Player::new();
-            match std::env::var("TETO_VIEW").ok().as_deref() {
+            match std::env::var("LAYER_VIEW").ok().as_deref() {
                 Some("en-linea") if !player.aur.offline => player.view = View::EnLinea,
                 Some(v) if v.starts_with("en-linea:") && !player.aur.offline => {
                     player.filter = v["en-linea:".len()..].to_string();
@@ -2087,7 +2087,7 @@ fn main() -> eframe::Result<()> {
                 }
                 _ => {}
             }
-            if std::env::var("TETO_VIEW").ok().as_deref() == Some("letras") {
+            if std::env::var("LAYER_VIEW").ok().as_deref() == Some("letras") {
                 player.open_lyrics();
             }
             Ok(Box::new(player))
@@ -2145,7 +2145,7 @@ mod dup_tests {
             "Otra cancion.mp3",
         ]
         .iter()
-        .map(|n| PathBuf::from("/tmp/teto-test/Music").join(n))
+        .map(|n| PathBuf::from("/tmp/layer-test/Music").join(n))
         .collect();
         let groups = find_dup_groups(&songs);
         // un solo grupo con las 3 copias; la canción distinta no entra

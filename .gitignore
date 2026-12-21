@@ -1,11 +1,8 @@
 target/
 *.bak*
 *.zip
-cacheteto/
+cache-layer/
 capturas-pruebas/
 .vscode/
 *.antes-rediseno
 PLAN-MEJORA-LAYER.md
-/teto-player.rs
-/alarma-teto.desktop
-/alarma-teto.service

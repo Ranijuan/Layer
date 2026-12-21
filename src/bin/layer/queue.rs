@@ -184,8 +184,8 @@ mod tests {
     }
     #[test]
     fn mixed_resume_preserves_exact_occurrence_and_rejects_bad_paths() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bin/teto_player");
-        let saved = json!({"tracks":["missing.mp3","queue.rs","../teto-player.rs",{"youtube":"sMcWOaJFuw0","artist":"Kevin","title":"Carefree"},"queue.rs",{"youtube":"bad?x","title":"x","artist":"x"}],"index":4});
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bin/layer");
+        let saved = json!({"tracks":["missing.mp3","queue.rs","../layer.rs",{"youtube":"sMcWOaJFuw0","artist":"Kevin","title":"Carefree"},"queue.rs",{"youtube":"bad?x","title":"x","artist":"x"}],"index":4});
         let q = Queue::load(&saved, &root, Some("queue.rs"));
         assert_eq!(q.tracks.len(), 3);
         assert_eq!(q.current, Some(2));

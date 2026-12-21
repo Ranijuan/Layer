@@ -23,7 +23,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build Layer (release)
-        run: cargo build --release --bin teto-player
+        run: cargo build --release --bin layer
 
       - name: Assemble portable bundle
         shell: pwsh
@@ -35,7 +35,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $bin, $tmp | Out-Null
 
           # Layer executable
-          Copy-Item "target/release/teto-player.exe" "$out/layer.exe"
+          Copy-Item "target/release/layer.exe" "$out/layer.exe"
           if (Test-Path "README.md") { Copy-Item "README.md" "$out/README.md" }
           if (Test-Path "assets/fonts/LICENSE.txt") { Copy-Item "assets/fonts/LICENSE.txt" "$out/FONT-LICENSE.txt" }
 
@@ -78,8 +78,8 @@ jobs:
           (curl.exe ya viene integrado en Windows 10/11.)
 
           Carpeta de musica por defecto:
-            %USERPROFILE%\Music\ALARMA-TETO
-          Puedes usar otra carpeta definiendo la variable de entorno TETO_MUSIC_DIR.
+            %USERPROFILE%\Music\Layer
+          Puedes usar otra carpeta definiendo la variable de entorno LAYER_MUSIC_DIR.
           "@ | Set-Content -Path "$out/LEEME-WINDOWS.txt" -Encoding UTF8
 
           Compress-Archive -Path $out -DestinationPath "dist/Layer-windows-x64.zip" -Force

@@ -39,7 +39,7 @@ fn playing(p: &Player) -> bool {
 #[test]
 #[ignore = "Requiere HOME aislado con dos MP3, mpv, yt-dlp y red"]
 fn live_mixed_queue() {
-    assert!(home().starts_with(Path::new(env!("CARGO_MANIFEST_DIR")).join("cacheteto")));
+    assert!(home().starts_with(Path::new(env!("CARGO_MANIFEST_DIR")).join("cache-layer")));
     assert!(mpv_socket().starts_with(home()) && music_dir().starts_with(home()));
     assert!(!std::os::unix::net::UnixStream::connect(mpv_socket()).is_ok());
     let ctx = egui::Context::default();

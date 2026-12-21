@@ -5,10 +5,10 @@ use std::{
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
-use teto_suite::{conf_dir, music_dir, song_name};
+use layer::{conf_dir, music_dir, song_name};
 
 fn catalog_path() -> PathBuf {
-    conf_dir().join("teto-player-biblioteca.json")
+    conf_dir().join("layer-biblioteca.json")
 }
 
 fn file_stamp(path: &Path) -> Option<(u64, String)> {

@@ -30,7 +30,7 @@ pub(super) fn thumbnail(url: &str) -> Option<egui::ColorImage> {
 }
 
 // =====================================================
-//  VENTANA DE DESCARGAS (teto-player --descargas)
+//  VENTANA DE DESCARGAS (layer --descargas)
 // =====================================================
 pub(super) struct Downloader {
     query: String,

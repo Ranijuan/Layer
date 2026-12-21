@@ -25,9 +25,9 @@ if (( missing )); then
 fi
 
 if [[ ${LAYER_CARGO_OFFLINE:-0} == 1 ]]; then
-    cargo build --release --offline --bin teto-player
+    cargo build --release --offline --bin layer
 else
-    cargo build --release --locked --bin teto-player
+    cargo build --release --locked --bin layer
 fi
 
 mkdir -p -- "$prefix/bin" "$prefix/share/applications"
@@ -48,7 +48,7 @@ done
 
 temp_binary="$prefix/bin/.layer-$$.tmp"
 temp_desktop="$prefix/share/applications/.layer-$$.tmp"
-install -m 755 target/release/teto-player "$temp_binary"
+install -m 755 target/release/layer "$temp_binary"
 printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Layer' \
     'GenericName=Reproductor de música' 'Comment=Reproductor de música local' \
     "Exec=\"$binary\"" 'Icon=multimedia-audio-player' 'Terminal=false' \

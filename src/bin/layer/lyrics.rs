@@ -246,7 +246,7 @@ pub(super) fn load(path: Option<&Path>, now: &str, offline: bool, force: bool) -
         track.duration.round()
     );
     let cache = home()
-        .join(".cache/teto-player/letras")
+        .join(".cache/layer/letras")
         .join(format!("{}.json", path_key(Path::new(&key))));
     if !force {
         if let Some(v) = fs::read_to_string(&cache)
@@ -376,7 +376,7 @@ mod tests {
         };
         let mut v = serde_json::json!({"trackName":"I Can’t Handle Change","artistName":"Roar","duration":199,"syncedLyrics":"[00:01]Una prueba inventada"});
         assert!(select(&t, &v).is_some());
-        v["artistName"] = Value::from("Kasane Teto");
+        v["artistName"] = Value::from("Otro Artista");
         assert!(select(&t, &v).is_none());
         v["artistName"] = Value::from("Roar");
         v["duration"] = Value::from(212);

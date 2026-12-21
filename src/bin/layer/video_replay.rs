@@ -1,7 +1,7 @@
 //! Selección conservadora de un fragmento a partir de datos reales de YouTube.
 use serde_json::Value;
 use std::{fs, path::Path, time::Duration};
-use teto_suite::{output_with_timeout, tool_command};
+use layer::{output_with_timeout, tool_command};
 
 pub(super) fn choose(value: &Value) -> Option<u32> {
     let points = value.as_array()?;

@@ -29,9 +29,9 @@ Desde la carpeta del proyecto:
 ./install.sh
 ```
 
-El instalador compila `teto-player` y lo instala como `~/.local/bin/layer`. También crea un lanzador en `~/.local/share/applications/layer.desktop` y respalda los archivos existentes antes de sustituirlos. Para usar otra ubicación absoluta, define `LAYER_INSTALL_PREFIX` antes de ejecutarlo.
+El instalador compila `layer` y lo instala como `~/.local/bin/layer`. También crea un lanzador en `~/.local/share/applications/layer.desktop` y respalda los archivos existentes antes de sustituirlos. Para usar otra ubicación absoluta, define `LAYER_INSTALL_PREFIX` antes de ejecutarlo.
 
-La biblioteca predeterminada es `~/Music/ALARMA-TETO`; se puede seleccionar otra con `TETO_MUSIC_DIR`. Actualmente se indexan archivos MP3 del directorio principal. Los videos descargados se guardan en `cacheteto/videos` dentro de la carpeta del proyecto: conserva esa carpeta de código después de compilar.
+La biblioteca predeterminada es `~/Music/Layer`; se puede seleccionar otra con `LAYER_MUSIC_DIR`. Actualmente se indexan archivos MP3 del directorio principal. Los videos descargados se guardan en `cache-layer/videos` dentro de la carpeta del proyecto: conserva esa carpeta de código después de compilar.
 
 </details>
 
@@ -43,7 +43,7 @@ La biblioteca predeterminada es `~/Music/ALARMA-TETO`; se puede seleccionar otra
 
 No necesitas instalar `mpv`, `ffmpeg` ni `yt-dlp` por separado: el paquete portable ya los incluye en `bin/` (`curl.exe` viene integrado en Windows 10/11).
 
-La biblioteca predeterminada es `%USERPROFILE%\Music\ALARMA-TETO`; se puede cambiar definiendo `TETO_MUSIC_DIR`.
+La biblioteca predeterminada es `%USERPROFILE%\Music\Layer`; se puede cambiar definiendo `LAYER_MUSIC_DIR`.
 
 ## Escuchar y guardar música
 
@@ -72,7 +72,7 @@ Usa **Buscar** y **Elegir** para vincular cada canción sin fuente confirmada. *
 
 Layer usa el título, los créditos y la duración de mpv para buscar la versión en LRCLIB. Si difiere la duración, puede mostrar texto sin tiempos. Cuando hay marcas disponibles, pulsa **Sincronizar con este video** o **Alinear verso** y selecciona la línea que escuchas. El ajuste se guarda por video. Los botones de medio segundo afinan el desfase. Pulsa el valor central para volver a cero. Un ajuste fijo puede requerir otra alineación si el video incluye cortes intermedios.
 
-El modo offline de **Descargas** desactiva la búsqueda en línea. El audio se guarda en tu biblioteca y el video en `cacheteto/videos`. Las pruebas de red están separadas de la suite local y requieren un perfil temporal.
+El modo offline de **Descargas** desactiva la búsqueda en línea. El audio se guarda en tu biblioteca y el video en `cache-layer/videos`. Las pruebas de red están separadas de la suite local y requieren un perfil temporal.
 
 ## Uso y límites
 
@@ -85,15 +85,15 @@ El modo offline de **Descargas** desactiva la búsqueda en línea. El audio se g
 
 ```sh
 cargo test --offline
-cargo build --release --bin teto-player
+cargo build --release --bin layer
 ./scripts/test-layer-specialized.sh
 ```
 
 Los módulos `home`, `navigation` y `stage` dibujan Inicio, navegación y reproducción. `discovery` muestra resultados y `online` gestiona búsquedas y metadatos. `engine` mantiene un proceso mpv y `mixer` controla la cola mixta. `queue_view` ofrece controles de cola y alineación. `playlist_import` carga listas y `imports` permite revisar las versiones antes de guardarlas. `offline_save` guarda los archivos elegidos.
 
-El código de la interfaz y del reproductor está en `src/bin/teto-player.rs` y `src/bin/teto_player/`. El módulo `aur` contiene la interfaz; `artists` y `artist_views`, la agrupación y vistas de artistas; `artwork`, las imágenes; `library_views`, las filas y playlists; `downloads`, el buscador y las descargas; `lyrics`, las letras; `queue` y `playback`, la cola y el estado de MPV; `video`, `video_source` y `video_controller`, la visualización y el origen del video. `src/lib.rs` reúne funciones compartidas para biblioteca y descargas.
+El código de la interfaz y del reproductor está en `src/bin/layer.rs` y `src/bin/layer/`. El módulo `aur` contiene la interfaz; `artists` y `artist_views`, la agrupación y vistas de artistas; `artwork`, las imágenes; `library_views`, las filas y playlists; `downloads`, el buscador y las descargas; `lyrics`, las letras; `queue` y `playback`, la cola y el estado de MPV; `video`, `video_source` y `video_controller`, la visualización y el origen del video. `src/lib.rs` reúne funciones compartidas para biblioteca y descargas.
 
-Las pruebas especializadas son locales por defecto. Para validar también los videos que ya estén en `cacheteto/videos`, ejecuta `LAYER_TEST_CACHED_VIDEOS=1 ./scripts/test-layer-specialized.sh`.
+Las pruebas especializadas son locales por defecto. Para validar también los videos que ya estén en `cache-layer/videos`, ejecuta `LAYER_TEST_CACHED_VIDEOS=1 ./scripts/test-layer-specialized.sh`.
 
 ## Créditos
 

@@ -291,7 +291,7 @@ impl Manager {
 
 const ACCENTS: [(&str, Option<egui::Color32>); 6] = [
     ("Original", None),
-    ("Teto", Some(rgb(239, 90, 133))),
+    ("Rosa", Some(rgb(239, 90, 133))),
     ("Violeta", Some(rgb(169, 127, 237))),
     ("Océano", Some(rgb(70, 184, 210))),
     ("Verde", Some(rgb(89, 200, 133))),

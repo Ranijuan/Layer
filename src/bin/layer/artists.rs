@@ -81,7 +81,7 @@ pub(super) fn protected_artist_name(s: &str) -> Option<&'static str> {
 }
 
 pub(super) fn canonical_artist_cache_path() -> PathBuf {
-    home().join(".cache/teto-player/artistas-canonicos.json")
+    home().join(".cache/layer/artistas-canonicos.json")
 }
 
 pub(super) fn load_canonical_artist_cache() -> HashMap<String, String> {

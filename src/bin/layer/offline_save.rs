@@ -33,7 +33,7 @@ fn audio_path(track: &SearchTrack) -> PathBuf {
 fn video_path(url: &str) -> PathBuf {
     let key = format!("original-{}", path_key(Path::new(url)));
     #[cfg(test)]
-    return home().join("cacheteto/videos").join(format!("{key}.mp4"));
+    return home().join("cache-layer/videos").join(format!("{key}.mp4"));
     #[cfg(not(test))]
     Player::video_path(&key)
 }
@@ -176,7 +176,7 @@ mod tests {
     #[test]
     #[ignore = "Usa red y un perfil de prueba aislado para guardar audio y video"]
     fn live_offline_audio_and_video() {
-        assert!(home().starts_with(Path::new(env!("CARGO_MANIFEST_DIR")).join("cacheteto")));
+        assert!(home().starts_with(Path::new(env!("CARGO_MANIFEST_DIR")).join("cache-layer")));
         assert!(music_dir().starts_with(home()));
         let track = SearchTrack {
             title: "Carefree".into(),

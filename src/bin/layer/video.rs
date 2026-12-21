@@ -1,5 +1,5 @@
 use eframe::egui;
-use teto_suite::tool_command;
+use layer::tool_command;
 use std::{
     io::Read,
     path::Path,
@@ -164,7 +164,7 @@ impl Player {
                 Some(texture) => texture.set(image, egui::TextureOptions::LINEAR),
                 None => {
                     self.texture = Some(ui.ctx().load_texture(
-                        "teto-video",
+                        "layer-video",
                         image,
                         egui::TextureOptions::LINEAR,
                     ))
@@ -186,7 +186,7 @@ impl Player {
             );
             self.painted += 1;
         }
-        if std::env::var_os("TETO_VIDEO_DEBUG").is_some()
+        if std::env::var_os("LAYER_VIDEO_DEBUG").is_some()
             && self.last_debug.elapsed() >= std::time::Duration::from_secs(1)
         {
             let (read, ended) = self

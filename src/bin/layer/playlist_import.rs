@@ -484,7 +484,7 @@ mod tests {
     fn search_only_keeps_unique_playlists() {
         let item = json!({"lockupViewModel":{
             "contentId":YT,"contentType":"LOCKUP_CONTENT_TYPE_PLAYLIST",
-            "metadata":{"lockupMetadataViewModel":{"title":{"content":"Teto"}}},
+            "metadata":{"lockupMetadataViewModel":{"title":{"content":"Demo"}}},
             "contentImage":{"collectionThumbnailViewModel":{"primaryThumbnail":{
                 "thumbnailViewModel":{"overlays":[{"thumbnailOverlayBadgeViewModel":{
                     "thumbnailBadges":[{"thumbnailBadgeViewModel":{"text":"600 videos"}}]
@@ -501,7 +501,7 @@ mod tests {
         let found = search_page(&format!("<script>var ytInitialData = {root};</script>")).unwrap();
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].url, youtube_url(YT));
-        assert_eq!(found[0].title, "Teto");
+        assert_eq!(found[0].title, "Demo");
         assert_eq!(found[0].count, "600 videos");
         assert_eq!(found[1].count, "11");
         assert!(search_page("<html></html>").is_err());
@@ -509,8 +509,8 @@ mod tests {
 
     #[test]
     fn youtube_flags_missing_private_and_truncated_entries() {
-        let row = json!({"id":"Soy4jGPHr3g","title":"Tetoris","channel":"Hiiragi","duration":143});
-        let mut data = json!({"id":YT,"title":"Teto","playlist_count":4,"entries":[row,
+        let row = json!({"id":"Soy4jGPHr3g","title":"Tetris","channel":"Hiiragi","duration":143});
+        let mut data = json!({"id":YT,"title":"Demo","playlist_count":4,"entries":[row,
             {"id":"aaaaaaaaaaa","title":"[Private video]"},{"id":"bad","title":"X"}]});
         let draft = youtube_list(&data, YT, false).unwrap();
         assert_eq!(draft.tracks.len(), 1);
@@ -531,14 +531,14 @@ mod tests {
     #[test]
     fn spotify_preview_checks_identity_and_excludes_episodes() {
         let data = json!({"props":{"pageProps":{"state":{"data":{"entity":{
-            "id":SP,"type":"playlist","name":"Teto","trackList":[
-                {"uri":"spotify:track:abc","title":"Tetoris","subtitle":"Hiiragi"},
+            "id":SP,"type":"playlist","name":"Demo","trackList":[
+                {"uri":"spotify:track:abc","title":"Tetris","subtitle":"Hiiragi"},
                 {"uri":"spotify:episode:def","title":"Podcast","subtitle":"Autor"}
             ]
         }}}}}});
         let html = format!(r#"<script id="__NEXT_DATA__" type="application/json">{data}</script>"#);
         let draft = spotify_page(&html, SP).unwrap();
-        assert_eq!(draft.title, "Teto");
+        assert_eq!(draft.title, "Demo");
         assert_eq!(draft.tracks.len(), 1);
         assert!(!draft.warning.is_empty());
         assert!(spotify_page(&html, "otro").is_err());
@@ -547,7 +547,7 @@ mod tests {
 
     #[test]
     fn export_preserves_lists_order_and_repeats_and_reports_skips() {
-        let song = json!({"track":{"trackName":" Canción ","artistName":" Teto "}});
+        let song = json!({"track":{"trackName":" Canción ","artistName":" Demo "}});
         let file = json!({"playlists":[
             {"name":"Uno","items":[song,{"track":null,"episode":{}},song]},
             {"name":"Vacía","items":[]},
@@ -558,7 +558,7 @@ mod tests {
         assert_eq!(drafts[0].title, "Uno");
         assert_eq!(drafts[0].tracks.len(), 2);
         assert!(
-            matches!(&drafts[0].tracks[0], Entry::Song{artist,title} if artist=="Teto" && title=="Canción")
+            matches!(&drafts[0].tracks[0], Entry::Song{artist,title} if artist=="Demo" && title=="Canción")
         );
         assert!(drafts[0].warning.contains("entradas"));
         assert!(drafts[0].warning.contains("listas"));
@@ -572,7 +572,7 @@ mod tests {
     #[test]
     #[ignore = "Requiere internet y curl"]
     fn live_youtube_search() {
-        let results = lookup("Kasane Teto").unwrap();
+        let results = lookup("lofi").unwrap();
         assert!(!results.is_empty());
         assert!(results
             .iter()
