@@ -14,6 +14,17 @@ use std::{
 };
 
 pub fn home() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(p) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+            return PathBuf::from(p);
+        }
+        let drive = std::env::var("HOMEDRIVE").unwrap_or_default();
+        let path = std::env::var("HOMEPATH").unwrap_or_default();
+        if !drive.is_empty() || !path.is_empty() {
+            return PathBuf::from(format!("{drive}{path}"));
+        }
+    }
     PathBuf::from(std::env::var("HOME").unwrap_or_default())
 }
 // Carpeta de música. Si existe TETO_MUSIC_DIR se usa esa; si no, ~/Music/ALARMA-TETO.
@@ -59,7 +70,125 @@ mod music_dir_tests {
     }
 }
 pub fn conf_dir() -> PathBuf {
-    home().join(".config/alarma-teto")
+    #[cfg(windows)]
+    {
+        if let Some(base) = std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("APPDATA"))
+            .filter(|v| !v.is_empty())
+        {
+            return PathBuf::from(base).join("Layer");
+        }
+        return home().join("AppData").join("Local").join("Layer");
+    }
+    #[cfg(not(windows))]
+    {
+        home().join(".config/alarma-teto")
+    }
+}
+
+/// Busca una herramienta externa primero junto al ejecutable (carpeta `bin/` o raíz)
+/// para soportar paquetes portables sin instalación, y si no existe cae a `PATH`.
+pub fn tool_path(name: &str) -> PathBuf {
+    let exe_name = if cfg!(windows) && !name.to_ascii_lowercase().ends_with(".exe") {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for candidate in [dir.join("bin").join(&exe_name), dir.join(&exe_name)] {
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+        }
+    }
+    PathBuf::from(name)
+}
+
+/// Crea un `Command` usando `tool_path(name)`. En Windows evita abrir ventanas de consola.
+pub fn tool_command(name: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(tool_path(name));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// Comprueba si una herramienta externa existe junto al ejecutable o en `PATH`.
+pub fn tool_available(name: &str) -> bool {
+    let bundled = tool_path(name);
+    if bundled.components().count() > 1 && bundled.is_file() {
+        return true;
+    }
+    let exe_name = if cfg!(windows) && !name.to_ascii_lowercase().ends_with(".exe") {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
+    let Some(paths) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&paths).any(|dir| dir.join(&exe_name).is_file())
+}
+
+/// Ejecuta un `Command` con límite de tiempo sin depender de `timeout` de GNU.
+pub fn output_with_timeout(
+    cmd: &mut Command,
+    timeout: std::time::Duration,
+) -> std::io::Result<std::process::Output> {
+    use std::io::Read;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdout = child.stdout.take().map(|mut s| {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = s.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stderr = child.stderr.take().map(|mut s| {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = s.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if start.elapsed() >= timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            if let Some(h) = stdout {
+                let _ = h.join();
+            }
+            if let Some(h) = stderr {
+                let _ = h.join();
+            }
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "El comando superó el tiempo límite",
+            ));
+        }
+        thread::sleep(std::time::Duration::from_millis(25));
+    };
+    let stdout = stdout.and_then(|h| h.join().ok()).unwrap_or_default();
+    let stderr = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
 }
 pub fn now_secs() -> u64 {
     SystemTime::now()
@@ -190,38 +319,36 @@ pub fn yt_search_tracks(q: &str) -> Result<Vec<SearchTrack>, String> {
         return Ok(Vec::new());
     }
     // El tiempo límite incluye DNS, extractor y cualquier respuesta atascada.
-    let out = Command::new("timeout")
-        .args([
-            "--kill-after=2",
-            "30",
-            "yt-dlp",
-            "--ignore-config",
-            "--flat-playlist",
-            "--dump-single-json",
-            "--no-warnings",
-            "--socket-timeout",
-            "8",
-            "--retries",
-            "0",
-            "--extractor-retries",
-            "0",
-        ])
-        .arg(search_target(q))
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(if out.status.code() == Some(124) {
-            "La búsqueda agotó sus 30 segundos. Intenta otra vez.".into()
+    let mut cmd = tool_command("yt-dlp");
+    cmd.args([
+        "--ignore-config",
+        "--flat-playlist",
+        "--dump-single-json",
+        "--no-warnings",
+        "--socket-timeout",
+        "8",
+        "--retries",
+        "0",
+        "--extractor-retries",
+        "0",
+    ])
+    .arg(search_target(q));
+    let out = output_with_timeout(&mut cmd, std::time::Duration::from_secs(30)).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::TimedOut {
+            "La búsqueda agotó sus 30 segundos. Intenta otra vez.".to_string()
         } else {
-            format!(
-                "No se pudo buscar: {}",
-                String::from_utf8_lossy(&out.stderr)
-                    .trim()
-                    .chars()
-                    .take(300)
-                    .collect::<String>()
-            )
-        });
+            e.to_string()
+        }
+    })?;
+    if !out.status.success() {
+        return Err(format!(
+            "No se pudo buscar: {}",
+            String::from_utf8_lossy(&out.stderr)
+                .trim()
+                .chars()
+                .take(300)
+                .collect::<String>()
+        ));
     }
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
     let entries = json["entries"]
@@ -282,7 +409,7 @@ pub fn yt_download(target: &str, on_line: impl FnMut(String)) -> bool {
 fn yt_download_opts(target: &str, quiet: bool, mut on_line: impl FnMut(String)) -> bool {
     let dir = music_dir();
     let _ = fs::create_dir_all(&dir);
-    let mut cmd = Command::new("yt-dlp");
+    let mut cmd = tool_command("yt-dlp");
     cmd.args([
         "-f",
         "bestaudio/best", // solo audio, nunca el video
@@ -358,7 +485,7 @@ pub fn yt_download_smart(target: &str, mut on_line: impl FnMut(String)) -> bool 
         .filter_map(|p| p.file_stem().map(|s| norm_name(&s.to_string_lossy())))
         .collect();
 
-    let out = Command::new("yt-dlp")
+    let out = tool_command("yt-dlp")
         .args(["--flat-playlist", "--print", "%(title)s\t%(id)s"])
         .arg(target)
         .output();

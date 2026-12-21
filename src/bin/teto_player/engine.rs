@@ -2,7 +2,6 @@
 use super::*;
 use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::process::Stdio;
 
 pub enum Event {
@@ -69,10 +68,10 @@ impl Drop for Engine {
 fn run(volume: f32, rx: mpsc::Receiver<Value>, out: &mpsc::Sender<Event>) -> std::io::Result<()> {
     let path = mpv_socket();
     // Una segunda ventana no debe apropiarse de un reproductor abierto.
-    if UnixStream::connect(&path).is_ok() {
+    if playback::IpcStream::connect(&path).is_ok() {
         return Err(std::io::Error::other("Ya hay una sesión de Layer abierta."));
     }
-    let mut cmd = Command::new("mpv");
+    let mut cmd = tool_command("mpv");
     cmd.args([
         "--no-config",
         "--no-terminal",
@@ -109,7 +108,7 @@ fn serve(
 ) -> std::io::Result<()> {
     let start = Instant::now();
     let mut ipc = loop {
-        if let Ok(s) = UnixStream::connect(path) {
+        if let Ok(s) = playback::IpcStream::connect(path) {
             break s;
         }
         if start.elapsed() > Duration::from_secs(4) || child.try_wait()?.is_some() {

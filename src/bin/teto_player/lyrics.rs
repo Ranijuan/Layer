@@ -67,20 +67,17 @@ fn identity(path: Option<&Path>, now: &str) -> Track {
         let fallback = split_now(&song_name(path));
         artist = fallback.0;
         name = fallback.1;
-        if let Ok(o) = Command::new("timeout")
-            .args([
-                "--kill-after=1",
-                "5",
-                "ffprobe",
-                "-v",
-                "error",
-                "-show_entries",
-                "format=duration:format_tags=artist,title,album",
-                "-of",
-                "json",
-            ])
-            .arg(path)
-            .output()
+        let mut cmd = tool_command("ffprobe");
+        cmd.args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration:format_tags=artist,title,album",
+            "-of",
+            "json",
+        ])
+        .arg(path);
+        if let Ok(o) = output_with_timeout(&mut cmd, Duration::from_secs(5))
         {
             if let Ok(v) = serde_json::from_slice::<Value>(&o.stdout) {
                 let tags = &v["format"]["tags"];
@@ -204,7 +201,7 @@ fn lrclib_request(url: &str, batch: bool) -> Option<Value> {
         if batch {
             thread::sleep(Duration::from_millis(1800 + jitter % 350));
         }
-        let out = Command::new("curl")
+        let out = tool_command("curl")
             .args([
                 "-fsSL",
                 "--connect-timeout",

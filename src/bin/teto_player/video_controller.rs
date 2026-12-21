@@ -209,7 +209,7 @@ impl Player {
                             self.video_status = "No se pudo abrir la carpeta de videos.".into();
                         } else {
                             let temp_path = path.with_extension("pending.mp4");
-                            match Command::new("yt-dlp")
+                            match tool_command("yt-dlp")
                                 .args([
                                     "--ignore-config",
                                     "--no-playlist",

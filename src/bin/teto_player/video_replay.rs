@@ -1,6 +1,7 @@
 //! Selección conservadora de un fragmento a partir de datos reales de YouTube.
 use serde_json::Value;
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path, time::Duration};
+use teto_suite::{output_with_timeout, tool_command};
 
 pub(super) fn choose(value: &Value) -> Option<u32> {
     let points = value.as_array()?;
@@ -60,22 +61,18 @@ pub(super) fn load(url: &str, cache: &Path) -> Option<u32> {
             .ok()
             .and_then(|v| choose(&v));
     }
-    let output = Command::new("timeout")
-        .args([
-            "--kill-after=1",
-            "25",
-            "yt-dlp",
-            "--ignore-config",
-            "--no-playlist",
-            "--skip-download",
-            "--no-warnings",
-            "--print",
-            "%(heatmap)j",
-            "--",
-            url,
-        ])
-        .output()
-        .ok()?;
+    let mut cmd = tool_command("yt-dlp");
+    cmd.args([
+        "--ignore-config",
+        "--no-playlist",
+        "--skip-download",
+        "--no-warnings",
+        "--print",
+        "%(heatmap)j",
+        "--",
+        url,
+    ]);
+    let output = output_with_timeout(&mut cmd, Duration::from_secs(25)).ok()?;
     if !output.status.success() {
         return None;
     }

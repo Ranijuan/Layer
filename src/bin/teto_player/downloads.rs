@@ -4,7 +4,7 @@ use super::*;
 mod music_search;
 
 pub(super) fn thumbnail(url: &str) -> Option<egui::ColorImage> {
-    let out = Command::new("curl")
+    let out = tool_command("curl")
         .args([
             "-q",
             "-fsSL",

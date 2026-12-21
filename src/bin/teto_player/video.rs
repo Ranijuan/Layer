@@ -1,8 +1,9 @@
 use eframe::egui;
+use teto_suite::tool_command;
 use std::{
     io::Read,
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{Arc, Mutex},
     thread,
     time::Instant,
@@ -58,7 +59,7 @@ impl Player {
         self.stop();
         self.texture = previous_texture;
         let vf = format!("fps=15,scale={VW}:{VH}:force_original_aspect_ratio=decrease:flags=fast_bilinear,pad={VW}:{VH}:(ow-iw)/2:(oh-ih)/2:black");
-        let mut command = Command::new("ffmpeg");
+        let mut command = tool_command("ffmpeg");
         command.args(["-hide_banner", "-loglevel", "error", "-re"]);
         if let Some(start) = clip_start {
             command.args(["-ss", &start.to_string()]);
@@ -134,7 +135,7 @@ impl Player {
         }
         if let Some(child) = &self.child {
             let signal = if paused { "-STOP" } else { "-CONT" };
-            if Command::new("kill")
+            if std::process::Command::new("kill")
                 .arg(signal)
                 .arg(child.id().to_string())
                 .status()
@@ -256,7 +257,7 @@ mod tests {
     fn decodes_and_restarts_a_local_clip() {
         let path =
             std::env::temp_dir().join(format!("layer-video-test-{}.mp4", std::process::id()));
-        let made = Command::new("ffmpeg")
+        let made = tool_command("ffmpeg")
             .args([
                 "-v",
                 "error",
@@ -293,7 +294,7 @@ mod tests {
     fn moving_video_changes_frames_and_freezes_on_pause() {
         let path =
             std::env::temp_dir().join(format!("layer-motion-test-{}.mp4", std::process::id()));
-        let made = Command::new("ffmpeg")
+        let made = tool_command("ffmpeg")
             .args([
                 "-v",
                 "error",
@@ -352,7 +353,7 @@ mod tests {
     fn paused_video_can_show_first_frame_after_seek() {
         let path =
             std::env::temp_dir().join(format!("layer-preview-test-{}.mp4", std::process::id()));
-        let made = Command::new("ffmpeg")
+        let made = tool_command("ffmpeg")
             .args([
                 "-v",
                 "error",

@@ -173,7 +173,7 @@ fn url_encode(s: &str) -> String {
 }
 
 fn tags(path: &Path) -> (String, String) {
-    let out = Command::new("ffprobe")
+    let out = tool_command("ffprobe")
         .args([
             "-v",
             "error",
@@ -311,7 +311,7 @@ fn artist_from_deezer(path: &Path) -> Option<(String, Option<String>)> {
     let (_, _) = tags(path);
     let title = clean_artist_query(&song_name(path));
     let url = format!("https://api.deezer.com/search?q={}", url_encode(&title));
-    let output = Command::new("curl")
+    let output = tool_command("curl")
         .args(["-fsSL", "--max-time", "5", &url])
         .output()
         .ok()?;
@@ -477,7 +477,7 @@ fn fetch_artist_picture(artist: &str, dest: &Path) -> bool {
         "https://api.deezer.com/search/artist?q={}",
         url_encode(artist)
     );
-    let Some(out) = Command::new("curl")
+    let Some(out) = tool_command("curl")
         .args(["-fsSL", "--max-time", "6", &url])
         .output()
         .ok()
@@ -508,7 +508,7 @@ fn fetch_artist_picture(artist: &str, dest: &Path) -> bool {
         return false;
     };
     let tmp = dest.with_extension("tmp");
-    let ok = Command::new("curl")
+    let ok = tool_command("curl")
         .args(["-fsSL", "--max-time", "10", "-o"])
         .arg(&tmp)
         .arg(pic)
@@ -524,12 +524,30 @@ fn fetch_artist_picture(artist: &str, dest: &Path) -> bool {
 }
 
 // ---------- letras (LRCLIB) ----------
-// ---------- mpv por socket ----------
+// ---------- mpv por socket / named pipe ----------
 fn mpv_socket() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
-        .join("teto-player-mpv.sock")
+    #[cfg(windows)]
+    {
+        return PathBuf::from(r"\\.\pipe\layer-player-mpv");
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/tmp"))
+            .join("teto-player-mpv.sock")
+    }
+}
+
+fn layer_lock_path() -> PathBuf {
+    #[cfg(windows)]
+    {
+        return std::env::temp_dir().join("layer-player.lock");
+    }
+    #[cfg(not(windows))]
+    {
+        mpv_socket().with_file_name("layer-player.lock")
+    }
 }
 
 // ---------- memoria: volumen, canción y minuto donde ibas ----------
@@ -787,7 +805,7 @@ fn save_song_albums(map: &HashMap<String, (String, u64)>) {
 }
 
 fn deezer_json(url: &str) -> Option<Value> {
-    let out = Command::new("curl")
+    let out = tool_command("curl")
         .args(["-fsSL", "--max-time", "8", url])
         .output()
         .ok()
@@ -877,7 +895,7 @@ fn fetch_album_info(artist: &str, album: &str, id: u64) -> bool {
     if !cover.is_empty() {
         let dest = album_cover_path(artist, album);
         let tmp = dest.with_extension("tmp");
-        let ok = Command::new("curl")
+        let ok = tool_command("curl")
             .args(["-fsSL", "--max-time", "10", "-o"])
             .arg(&tmp)
             .arg(&cover)
@@ -977,13 +995,9 @@ fn needs_instrumental_video_status(status: &str) -> bool {
 }
 
 fn video_tools_ready() -> bool {
-    ["yt-dlp", "mpv", "ffmpeg"].iter().all(|tool| {
-        Command::new("sh")
-            .args(["-lc", &format!("command -v {tool}")])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    })
+    ["yt-dlp", "mpv", "ffmpeg"]
+        .iter()
+        .all(|tool| tool_available(tool))
 }
 
 enum VideoEvent {
@@ -1097,7 +1111,7 @@ impl Player {
                 if !dest.exists() {
                     let _ = fs::create_dir_all(covers_dir());
                     let tmp = dest.with_extension("tmp.jpg");
-                    let ok = Command::new("ffmpeg")
+                    let ok = tool_command("ffmpeg")
                         .args(["-y", "-loglevel", "error", "-i"])
                         .arg(&path)
                         .args([
@@ -2016,10 +2030,10 @@ fn main() -> eframe::Result<()> {
         .create(true)
         .truncate(false)
         .write(true)
-        .open(mpv_socket().with_file_name("layer-player.lock"))
+        .open(layer_lock_path())
         .ok();
     if lock.as_ref().is_some_and(|f| f.try_lock().is_err())
-        || std::os::unix::net::UnixStream::connect(mpv_socket()).is_ok()
+        || playback::IpcStream::connect(&mpv_socket()).is_ok()
     {
         eprintln!("Layer ya está abierto.");
         if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {

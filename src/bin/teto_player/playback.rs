@@ -1,8 +1,70 @@
 use super::*;
-use std::{
-    io::{BufRead, BufReader, Write},
-    os::unix::net::UnixStream,
-};
+use std::io::{BufRead, BufReader, Read, Write};
+
+pub(super) struct IpcStream(
+    #[cfg(unix)] std::os::unix::net::UnixStream,
+    #[cfg(windows)] fs::File,
+);
+
+impl IpcStream {
+    pub fn connect(path: &Path) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        {
+            std::os::unix::net::UnixStream::connect(path).map(Self)
+        }
+        #[cfg(windows)]
+        {
+            fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(path)
+                .map(Self)
+        }
+    }
+
+    pub fn try_clone(&self) -> std::io::Result<Self> {
+        self.0.try_clone().map(Self)
+    }
+
+    pub fn set_read_timeout(&self, dur: Option<Duration>) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            self.0.set_read_timeout(dur)
+        }
+        #[cfg(windows)]
+        {
+            let _ = dur;
+            Ok(())
+        }
+    }
+
+    pub fn set_write_timeout(&self, dur: Option<Duration>) -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            self.0.set_write_timeout(dur)
+        }
+        #[cfg(windows)]
+        {
+            let _ = dur;
+            Ok(())
+        }
+    }
+}
+
+impl Read for IpcStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl Write for IpcStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
 
 pub(super) struct Snapshot {
     pub entry_id: Option<u64>,
@@ -16,7 +78,7 @@ pub(super) struct Snapshot {
     pub playing: bool,
 }
 pub(super) fn read(socket: &Path) -> Option<Snapshot> {
-    let mut stream = UnixStream::connect(socket).ok()?;
+    let mut stream = IpcStream::connect(socket).ok()?;
     stream
         .set_read_timeout(Some(Duration::from_millis(250)))
         .ok()?;

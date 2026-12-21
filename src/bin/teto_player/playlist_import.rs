@@ -120,7 +120,7 @@ pub(super) fn import(input: &str) -> Result<Vec<Draft>, String> {
 }
 
 fn page(url: &str, query: Option<&str>) -> Result<String, String> {
-    let mut cmd = Command::new("curl");
+    let mut cmd = tool_command("curl");
     cmd.args([
         "-q",
         "-fsS",
@@ -227,38 +227,37 @@ fn search_row(row: &Value) -> Option<List> {
 
 fn youtube(id: &str) -> Result<Draft, String> {
     // Pedimos una entrada extra para detectar el recorte sin depender del total.
-    let out = Command::new("timeout")
-        .args([
-            "--kill-after=2",
-            "30",
-            "yt-dlp",
-            "--ignore-config",
-            "--no-cache-dir",
-            "--no-plugin-dirs",
-            "--no-cookies",
-            "--no-cookies-from-browser",
-            "--simulate",
-            "--flat-playlist",
-            "--skip-download",
-            "--dump-single-json",
-            "--socket-timeout",
-            "6",
-            "--retries",
-            "0",
-            "--extractor-retries",
-            "0",
-            "--playlist-end",
-        ])
-        .arg((VIDEO_LIMIT + 1).to_string())
-        .arg("--")
-        .arg(youtube_url(id))
-        .output()
-        .map_err(|_| "No se pudo iniciar timeout.")?;
-    match out.status.code() {
-        Some(0) => {}
-        Some(124 | 137) => return Err("YouTube tardó más de 30 segundos.".into()),
-        Some(126 | 127) => return Err("No se pudo iniciar yt-dlp.".into()),
-        _ => return Err("No se pudo abrir la lista pública de YouTube.".into()),
+    let mut cmd = tool_command("yt-dlp");
+    cmd.args([
+        "--ignore-config",
+        "--no-cache-dir",
+        "--no-plugin-dirs",
+        "--no-cookies",
+        "--no-cookies-from-browser",
+        "--simulate",
+        "--flat-playlist",
+        "--skip-download",
+        "--dump-single-json",
+        "--socket-timeout",
+        "6",
+        "--retries",
+        "0",
+        "--extractor-retries",
+        "0",
+        "--playlist-end",
+    ])
+    .arg((VIDEO_LIMIT + 1).to_string())
+    .arg("--")
+    .arg(youtube_url(id));
+    let out = output_with_timeout(&mut cmd, Duration::from_secs(30)).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::TimedOut {
+            "YouTube tardó más de 30 segundos.".to_string()
+        } else {
+            "No se pudo iniciar yt-dlp.".to_string()
+        }
+    })?;
+    if !out.status.success() {
+        return Err("No se pudo abrir la lista pública de YouTube.".into());
     }
     let data = serde_json::from_slice(&out.stdout).map_err(|_| "Respuesta de YouTube inválida.")?;
     youtube_list(&data, id, !out.stderr.is_empty())

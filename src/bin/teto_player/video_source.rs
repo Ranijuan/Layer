@@ -1,6 +1,7 @@
 //! Obtiene el enlace original sin inventar coincidencias por título.
 use serde_json::{json, Value};
-use std::{fs, path::Path, process::Command, time::UNIX_EPOCH};
+use std::{fs, path::Path, time::{Duration, UNIX_EPOCH}};
+use teto_suite::{output_with_timeout, tool_command};
 
 pub(super) fn youtube_url(text: &str) -> Option<String> {
     let value = text.trim();
@@ -50,20 +51,17 @@ pub(super) fn find(path: &Path, cache: &Path) -> Result<Option<String>, String> 
             }
         }
     }
-    let output = Command::new("timeout")
-        .args([
-            "--kill-after=1",
-            "5",
-            "ffprobe",
-            "-v",
-            "error",
-            "-show_entries",
-            "format_tags=comment,purl,description,source,url",
-            "-of",
-            "json",
-        ])
-        .arg(path)
-        .output()
+    let mut cmd = tool_command("ffprobe");
+    cmd.args([
+        "-v",
+        "error",
+        "-show_entries",
+        "format_tags=comment,purl,description,source,url",
+        "-of",
+        "json",
+    ])
+    .arg(path);
+    let output = output_with_timeout(&mut cmd, Duration::from_secs(5))
         .map_err(|e| e.to_string())?;
     if !output.status.success() {
         return Err("No se pudieron leer los metadatos de la canción".into());
@@ -83,10 +81,9 @@ pub(super) fn find(path: &Path, cache: &Path) -> Result<Option<String>, String> 
 
 #[cfg(test)]
 mod tests {
-    use super::{find, youtube_url};
+    use super::{find, tool_command, youtube_url};
     use std::{
         fs,
-        process::Command,
         time::{SystemTime, UNIX_EPOCH},
     };
     #[test]
@@ -121,7 +118,7 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         let track = dir.join("track.mp3");
-        let status = Command::new("ffmpeg")
+        let status = tool_command("ffmpeg")
             .args([
                 "-v",
                 "error",
@@ -146,7 +143,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&cache).unwrap(), saved);
 
         let no_link = dir.join("no-link.mp3");
-        let status = Command::new("ffmpeg")
+        let status = tool_command("ffmpeg")
             .args([
                 "-v",
                 "error",

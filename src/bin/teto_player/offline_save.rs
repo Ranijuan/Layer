@@ -39,7 +39,7 @@ fn video_path(url: &str) -> PathBuf {
 }
 
 fn download(url: &str, output: &Path, video: bool) -> bool {
-    let mut cmd = Command::new("yt-dlp");
+    let mut cmd = tool_command("yt-dlp");
     cmd.args([
         "--ignore-config",
         "--no-cache-dir",
@@ -114,21 +114,19 @@ fn save(track: SearchTrack, with_video: bool) -> Saved {
 }
 
 pub(super) fn valid_video(path: &Path) -> bool {
-    Command::new("timeout")
-        .args([
-            "10",
-            "ffprobe",
-            "-v",
-            "error",
-            "-select_streams",
-            "v:0",
-            "-show_entries",
-            "stream=codec_type",
-            "-of",
-            "csv=p=0",
-        ])
-        .arg(path)
-        .output()
+    let mut cmd = tool_command("ffprobe");
+    cmd.args([
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=codec_type",
+        "-of",
+        "csv=p=0",
+    ])
+    .arg(path);
+    output_with_timeout(&mut cmd, Duration::from_secs(10))
         .is_ok_and(|o| {
             o.status.success()
                 && String::from_utf8_lossy(&o.stdout)

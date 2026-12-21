@@ -45,7 +45,7 @@ pub(super) fn find(query: &str) -> Result<Vec<SearchTrack>, String> {
 }
 
 fn public_results(query: &str) -> Option<Vec<SearchTrack>> {
-    let out = Command::new("curl")
+    let out = tool_command("curl")
         .args([
             "-q",
             "-fsS",

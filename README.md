@@ -1,8 +1,17 @@
 # Layer
 
-Layer reproduce música local y en línea en Linux. La interfaz usa Rust y egui. MPV reproduce el audio, LRCLIB aporta las letras y yt-dlp permite buscar música en YouTube y guardarla cuando lo solicitas.
+Layer reproduce música local y en línea. La interfaz usa Rust y egui. MPV reproduce el audio, LRCLIB aporta las letras y yt-dlp permite buscar música en YouTube y guardarla cuando lo solicitas.
 
-## Instalación en Arch Linux
+## Descargas e instalación
+
+Elige tu sistema operativo:
+
+| Plataforma | Descarga / Instalación | Estado |
+| --- | --- | --- |
+| **Arch Linux** | [Instalación con `./install.sh`](#arch-linux) | Soportado |
+| **Windows 10 / 11 (x64)** | [Descargar `Layer-windows-x64.zip`](https://github.com/Ranijuan/Layer/releases/latest/download/Layer-windows-x64.zip) · [Ver Releases](https://github.com/Ranijuan/Layer/releases/latest) | Experimental (portable) |
+
+### Arch Linux
 
 Necesitas Rust/Cargo, MPV, FFmpeg, yt-dlp y curl. Instálalos con el gestor de paquetes que prefieras; el instalador de Layer no ejecuta `sudo` ni modifica servicios del sistema.
 
@@ -15,6 +24,16 @@ Desde la carpeta del proyecto:
 El instalador compila `teto-player` y lo instala como `~/.local/bin/layer`. También crea un lanzador en `~/.local/share/applications/layer.desktop` y respalda los archivos existentes antes de sustituirlos. Para usar otra ubicación absoluta, define `LAYER_INSTALL_PREFIX` antes de ejecutarlo.
 
 La biblioteca predeterminada es `~/Music/ALARMA-TETO`; se puede seleccionar otra con `TETO_MUSIC_DIR`. Actualmente se indexan archivos MP3 del directorio principal. Los videos descargados se guardan en `cacheteto/videos` dentro de la carpeta del proyecto: conserva esa carpeta de código después de compilar.
+
+### Windows 10 / 11 (Portable)
+
+1. Ve a [Releases](https://github.com/Ranijuan/Layer/releases/latest) y descarga **`Layer-windows-x64.zip`**.
+2. Descomprime toda la carpeta.
+3. Haz doble clic en **`layer.exe`**.
+
+No necesitas instalar `mpv`, `ffmpeg` ni `yt-dlp` por separado: el paquete portable ya los incluye en `bin/` (`curl.exe` viene integrado en Windows 10/11).
+
+La biblioteca predeterminada es `%USERPROFILE%\Music\ALARMA-TETO`; se puede cambiar definiendo `TETO_MUSIC_DIR`.
 
 ## Escuchar y guardar música
 
@@ -50,7 +69,7 @@ El modo offline de **Descargas** desactiva la búsqueda en línea. El audio se g
 - La biblioteca local funciona sin conexión; las búsquedas y descargas en línea necesitan internet.
 - En canciones instrumentales o sin letra identificada, Layer puede consultar el enlace de YouTube guardado en el archivo y reutilizar el video descargado. Si el archivo no tiene ese enlace, no se inventa uno.
 - Usa las descargas solo para contenido que tengas derecho a guardar y respeta las condiciones de la fuente.
-- Esta versión está orientada a Linux. Windows todavía no está soportado ni probado.
+- La versión principal está orientada a Arch Linux; el paquete portable de Windows 10/11 es experimental hasta completar pruebas en Windows real.
 
 ## Desarrollo
 
