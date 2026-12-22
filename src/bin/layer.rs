@@ -1,4 +1,4 @@
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+#![cfg_attr(all(windows, not(test), not(debug_assertions)), windows_subsystem = "windows")]
 use eframe::egui;
 use serde_json::Value;
 use std::{
@@ -191,39 +191,6 @@ fn url_encode(s: &str) -> String {
         .collect()
 }
 
-fn tags(path: &Path) -> (String, String) {
-    let out = tool_command("ffprobe")
-        .args([
-            "-v",
-            "error",
-            "-show_entries",
-            "format_tags=artist,album",
-            "-of",
-            "default=noprint_wrappers=1",
-        ])
-        .arg(path)
-        .output();
-    let mut artist = String::new();
-    let mut album = String::new();
-    if let Ok(out) = out {
-        for line in String::from_utf8_lossy(&out.stdout).lines() {
-            if let Some(v) = line.strip_prefix("TAG:artist=") {
-                artist = v.trim().to_string();
-            }
-            if let Some(v) = line.strip_prefix("TAG:album=") {
-                album = v.trim().to_string();
-            }
-        }
-    }
-    if artist.is_empty() {
-        artist = fallback_tags(path).0;
-    }
-    if album.is_empty() {
-        album = "Sencillos".into();
-    }
-    (artist, album)
-}
-
 fn fallback_tags(path: &Path) -> (String, String) {
     let artist = song_name(path)
         .split_once(" - ")
@@ -327,7 +294,6 @@ mod lyrics_tests {
 }
 
 fn artist_from_deezer(path: &Path) -> Option<(String, Option<String>)> {
-    let (_, _) = tags(path);
     let title = clean_artist_query(&song_name(path));
     let url = format!("https://api.deezer.com/search?q={}", url_encode(&title));
     let output = tool_command("curl")
@@ -446,9 +412,9 @@ fn thumb_path(path: &Path) -> PathBuf {
     covers_dir().join(format!("{}_thumb1080.jpg", path_key(path)))
 }
 
-// marca "esta canción no tiene portada" para no volver a intentarlo
+// Las marcas anteriores (_none1080) también incluían fallos de FFmpeg.
 fn thumb_none_path(path: &Path) -> PathBuf {
-    covers_dir().join(format!("{}_none1080", path_key(path)))
+    covers_dir().join(format!("{}_audio_only_v2", path_key(path)))
 }
 
 fn artist_pic_path(artist: &str) -> PathBuf {
@@ -545,6 +511,9 @@ fn fetch_artist_picture(artist: &str, dest: &Path) -> bool {
 fn mpv_socket() -> PathBuf {
     #[cfg(windows)]
     {
+        #[cfg(test)]
+        return PathBuf::from(format!(r"\\.\pipe\layer-test-{}", std::process::id()));
+        #[cfg(not(test))]
         return PathBuf::from(r"\\.\pipe\layer-player-mpv");
     }
     #[cfg(not(windows))]
@@ -1050,7 +1019,7 @@ struct Player {
     now_path: Arc<Mutex<Option<PathBuf>>>,
     confirm: Option<PathBuf>,
     gfilter: String,
-    metadata: Arc<Mutex<HashMap<PathBuf, (String, String)>>>,
+    metadata: Arc<Mutex<catalog::Catalog>>,
     metadata_scanning: Arc<AtomicBool>,
     catalog_songs: Arc<Mutex<Option<Vec<PathBuf>>>>,
     playlists: Vec<String>,
@@ -1065,6 +1034,7 @@ struct Player {
     dup_one: Option<PathBuf>,
     msg: Option<(bool, String)>,
     covers: HashMap<PathBuf, artwork::Cover>,
+    frame_covers: Vec<egui::TextureHandle>,
     cover_order: VecDeque<PathBuf>,
     covers_missing: HashSet<PathBuf>,
     thumb_tx: mpsc::Sender<(PathBuf, egui::Context)>,
@@ -1127,8 +1097,8 @@ impl Player {
                 let dest = thumb_path(&path);
                 if !dest.exists() {
                     let _ = fs::create_dir_all(covers_dir());
-                    let tmp = dest.with_extension("tmp.jpg");
-                    let ok = tool_command("ffmpeg")
+                    let tmp = dest.with_extension(format!("{}.tmp.jpg", std::process::id()));
+                    let extraction = tool_command("ffmpeg")
                         .args(["-y", "-loglevel", "error", "-i"])
                         .arg(&path)
                         .args([
@@ -1141,15 +1111,16 @@ impl Player {
                             "1",
                         ])
                         .arg(&tmp)
-                        .output()
-                        .map(|o| o.status.success())
-                        .unwrap_or(false)
-                        && tmp.exists();
-                    if ok {
+                        .output();
+                    if extraction.is_ok_and(|o| o.status.success())
+                        && tmp.metadata().is_ok_and(|m| m.len() > 0)
+                    {
                         let _ = fs::rename(&tmp, &dest);
                     } else {
                         let _ = fs::remove_file(&tmp);
-                        let _ = fs::write(thumb_none_path(&path), b"");
+                        if artwork::verified_audio_only(&path) {
+                            let _ = fs::write(thumb_none_path(&path), b"");
+                        }
                     }
                 }
                 ctx.request_repaint();
@@ -1235,6 +1206,7 @@ impl Player {
             dup_one: None,
             msg: None,
             covers: HashMap::new(),
+            frame_covers: Vec::new(),
             cover_order: VecDeque::new(),
             covers_missing: HashSet::new(),
             thumb_tx,
@@ -1457,7 +1429,7 @@ impl Player {
             let cached = metadata.lock().unwrap();
             self.songs
                 .iter()
-                .filter(|path| !cached.contains_key(*path))
+                .filter(|path| cached.get(path).is_none())
                 .cloned()
                 .collect()
         };
@@ -1481,11 +1453,7 @@ impl Player {
                 let _ = catalog::write(&library, &cached);
             }
             for path in songs {
-                if metadata.lock().unwrap().contains_key(&path) {
-                    continue;
-                }
-                let value = tags(&path);
-                metadata.lock().unwrap().insert(path, value);
+                catalog::scan(&path, &metadata);
             }
             let cached = metadata.lock().unwrap().clone();
             if catalog::write(&library, &cached).is_ok() {
@@ -1683,6 +1651,7 @@ impl eframe::App for Player {
         if ctx.input(|input| input.viewport().close_requested()) {
             return;
         }
+        self.frame_covers.clear();
         self.aur.theme.update(ctx);
         self.poll_online(ctx);
         let in_lyrics = matches!(self.view, View::Letras | View::Reproductor);

@@ -184,17 +184,29 @@ mod tests {
     }
     #[test]
     fn mixed_resume_preserves_exact_occurrence_and_rejects_bad_paths() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/bin/layer");
-        let saved = json!({"tracks":["missing.mp3","queue.rs","../layer.rs",{"youtube":"sMcWOaJFuw0","artist":"Kevin","title":"Carefree"},"queue.rs",{"youtube":"bad?x","title":"x","artist":"x"}],"index":4});
-        let q = Queue::load(&saved, &root, Some("queue.rs"));
+        // La VM solo recibe los ejecutables. Usar un archivo presente allí
+        // permite verificar dos apariciones sin depender del árbol de fuentes.
+        let exe = std::env::current_exe().unwrap();
+        let root = exe.parent().unwrap();
+        let name = file_name(&exe);
+        let saved = json!({
+            "tracks": [
+                "missing.mp3", name, "../layer.rs",
+                {"youtube":"sMcWOaJFuw0","artist":"Kevin","title":"Carefree"},
+                name, {"youtube":"bad?x","title":"x","artist":"x"},
+                format!("./{name}")
+            ],
+            "index":4
+        });
+        let q = Queue::load(&saved, root, Some(&name));
         assert_eq!(q.tracks.len(), 3);
         assert_eq!(q.current, Some(2));
         assert_eq!(
-            Queue::load(&q.encode(), &root, None).tracks[1].key(),
+            Queue::load(&q.encode(), root, None).tracks[1].key(),
             "yt:sMcWOaJFuw0"
         );
         assert_eq!(
-            Queue::load(&json!(["queue.rs"]), &root, Some("queue.rs")).current,
+            Queue::load(&json!([name]), root, Some(&name)).current,
             Some(0)
         );
     }

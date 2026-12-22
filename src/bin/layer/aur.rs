@@ -315,6 +315,22 @@ pub(super) fn placeholder(painter: &egui::Painter, rect: egui::Rect, key: &str) 
     );
 }
 
+fn paint_cover(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    tex: egui::TextureHandle,
+    frame: &mut Vec<egui::TextureHandle>,
+) {
+    egui::Image::new(egui::load::SizedTexture::new(tex.id(), rect.size()))
+        .uv(cover_uv_for_texture(tex.size_vec2(), rect.size(), 0.5))
+        .rounding((rect.width() * 0.16).min(14.0))
+        .paint_at(ui, rect);
+    // Un clic puede cambiar de pista después de dibujar la portada. wgpu
+    // aún necesita la textura al enviar este cuadro. Se conserva solo la
+    // referencia hasta el siguiente update, sin copiar la imagen.
+    frame.push(tex);
+}
+
 impl Player {
     pub(super) fn aur_cover(
         &mut self,
@@ -328,10 +344,7 @@ impl Player {
             None => self.online.stream.as_ref().and_then(|s| s.cover.clone()),
         };
         if let Some(tex) = texture {
-            egui::Image::new(egui::load::SizedTexture::new(tex.id(), rect.size()))
-                .uv(cover_uv_for_texture(tex.size_vec2(), rect.size(), 0.5))
-                .rounding((rect.width() * 0.16).min(14.0))
-                .paint_at(ui, rect);
+            paint_cover(ui, rect, tex, &mut self.frame_covers);
         } else {
             placeholder(ui.painter(), rect, key);
         }
@@ -518,8 +531,12 @@ impl Player {
                                 "{} · {}",
                                 if s.ready {
                                     "En línea"
-                                } else {
+                                } else if self.mixer.loading && s.slow() {
+                                    "Conexión lenta"
+                                } else if self.mixer.loading {
                                     "Conectando…"
+                                } else {
+                                    "En pausa"
                                 },
                                 details.artist
                             )
@@ -545,13 +562,14 @@ impl Player {
                 if round_button(ui, Icon::Prev, 32., false, false, "Anterior").clicked() {
                     self.advance(-1, false);
                 }
+                let connecting = self.mixer.loading && self.online.stream.is_some();
                 if round_button(
                     ui,
-                    if playing { Icon::Pause } else { Icon::Play },
+                    if playing || connecting { Icon::Pause } else { Icon::Play },
                     44.0,
                     true,
                     false,
-                    "Reproducir / pausa",
+                    if connecting { "Cancelar conexión" } else { "Reproducir / pausa" },
                 )
                 .clicked()
                 {
@@ -1338,8 +1356,9 @@ impl Player {
                         65
                     }),
                 );
+                self.frame_covers.push(texture);
+                return;
             }
-            return;
         }
         let tint = current
             .and_then(|p| self.covers.get(p))
@@ -1363,8 +1382,9 @@ impl Player {
             .map(|s| s.clone())
             .unwrap_or_default();
         let video_visible = self.video_background_active(current.as_deref(), &status);
-        let full_cover =
-            self.aur.video_mode == 0 && current.is_some() && !self.aur.turntable_enabled;
+        let full_cover = self.aur.video_mode == 0
+            && !self.aur.turntable_enabled
+            && current.as_ref().is_some_and(|p| self.covers.contains_key(p));
         let has_lyrics =
             status.starts_with("Sincronizada") || status.starts_with("Sin sincronización");
         let header = ui.available_rect_before_wrap();
@@ -1727,6 +1747,28 @@ impl Player {
 #[cfg(test)]
 mod layout_tests {
     use super::*;
+    #[test]
+    fn switching_tracks_keeps_the_cover_until_the_frame_is_submitted() {
+        let ctx = egui::Context::default();
+        let mut held = Vec::new();
+        let mut cover = Some(ctx.load_texture(
+            "test-cover",
+            egui::ColorImage::new([8, 8], egui::Color32::RED),
+            egui::TextureOptions::LINEAR,
+        ));
+        let id = cover.as_ref().unwrap().id();
+        let drawn = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                if let Some(tex) = cover.take() {
+                    paint_cover(ui, ui.max_rect(), tex, &mut held);
+                }
+            });
+        });
+        assert!(!drawn.textures_delta.free.contains(&id));
+        let next = ctx.run(Default::default(), |_| held.clear());
+        assert!(next.textures_delta.free.contains(&id));
+    }
+
     #[test]
     fn video_preserves_aspect_ratio_with_limited_height() {
         for (width, height) in [(960.0, 200.0), (480.0, 500.0), (1920.0, 1080.0)] {

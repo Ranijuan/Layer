@@ -59,7 +59,20 @@ impl Player {
                         q.rearranged();
                         self.mixer.save();
                     }
-                    if !self.mixer.active
+                    if !self.mixer.active && self.online.stream.is_some() && !self.aur.offline {
+                        if accent_button(ui, "Reintentar en línea").clicked() {
+                            self.retry_online();
+                        }
+                        if self.mixer.queue.next_index() < self.mixer.queue.tracks.len()
+                            && ui.button("Siguiente").clicked()
+                        {
+                            self.advance(1, false);
+                        }
+                    } else if self.mixer.loading && self.online.stream.is_some() {
+                        if ui.button("Cancelar conexión").clicked() {
+                            self.pause_queue("Conexión cancelada.");
+                        }
+                    } else if !self.mixer.active
                         && !self.mixer.queue.tracks.is_empty()
                         && accent_button(ui, "Reproducir").clicked()
                     {
@@ -67,7 +80,7 @@ impl Player {
                     }
                 });
                 if !self.mixer.notice.is_empty() {
-                    ui.add(egui::Label::new(&self.mixer.notice).truncate());
+                    ui.label(&self.mixer.notice);
                 }
                 if let Some(item) = self.mixer.current() {
                     ui.separator();
@@ -101,10 +114,7 @@ impl Player {
                                 ui.set_height(34.);
                                 ui.spacing_mut().item_spacing.x = 5.;
                                 if ui
-                                    .add_enabled(
-                                        item.available(self.aur.offline),
-                                        egui::Button::new("▶"),
-                                    )
+                                    .add_enabled(self.can_play(item), egui::Button::new("▶"))
                                     .on_hover_text("Reproducir ahora")
                                     .clicked()
                                 {

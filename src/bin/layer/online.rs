@@ -34,6 +34,12 @@ pub(super) struct Stream {
     pub started: Instant,
 }
 
+impl Stream {
+    pub fn slow(&self) -> bool {
+        !self.ready && self.started.elapsed() >= Duration::from_secs(8)
+    }
+}
+
 /// Se ordenan los mismos resultados sin hacer más consultas. Los empates
 /// conservan el orden de YouTube, incluso en canales pequeños.
 pub(super) fn rank_music(tracks: &mut [SearchTrack], query: &str) {
@@ -183,6 +189,7 @@ impl Player {
             // Una canción importada no tiene por qué haber pasado por el buscador.
             if s.cover.is_none()
                 && !self.aur.offline
+                && self.mixer.online_hold.is_none()
                 && (self.mixer.active || matches!(self.view, View::Letras | View::Reproductor))
             {
                 if let Some((_, rx)) = self

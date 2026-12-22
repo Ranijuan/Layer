@@ -6,6 +6,41 @@ pub(super) struct Cover {
     pub(super) tint: Option<egui::Color32>,
 }
 
+fn only_audio(streams: &[u8]) -> bool {
+    let mut kinds = streams
+        .split(|&b| b == b'\n')
+        .map(<[u8]>::trim_ascii)
+        .filter(|s| !s.is_empty());
+    kinds.next() == Some(b"audio".as_slice()) && kinds.all(|s| s == b"audio")
+}
+
+// Un fallo de extracción no prueba que falte la imagen. Solo recordar la
+// ausencia cuando ffprobe reconoce el audio sin pistas de imagen adjuntas.
+pub(super) fn verified_audio_only(path: &Path) -> bool {
+    let mut cmd = tool_command("ffprobe");
+    cmd.args([
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=codec_type",
+        "-of",
+        "csv=p=0",
+        "-i",
+    ])
+    .arg(path);
+    output_with_timeout(&mut cmd, Duration::from_secs(10))
+        .is_ok_and(|o| o.status.success() && o.stderr.is_empty() && only_audio(&o.stdout))
+}
+
+fn cached_audio_only(path: &Path) -> bool {
+    let Ok(checked) = fs::metadata(thumb_none_path(path)).and_then(|m| m.modified()) else {
+        return false;
+    };
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .is_ok_and(|changed| changed <= checked)
+}
+
 // Una muestra de 16 × 16 en la imagen ya decodificada. Agrupamos por tono
 // para que el blanco, el negro y los fondos grises no apaguen la paleta.
 fn cover_tint(image: &image::RgbaImage) -> Option<egui::Color32> {
@@ -39,6 +74,15 @@ fn cover_tint(image: &image::RgbaImage) -> Option<egui::Color32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_tool_or_embedded_image_cannot_mark_an_mp3_as_audio_only() {
+        assert!(!only_audio(b""));
+        assert!(!only_audio(b"audio\r\nvideo\r\n"));
+        assert!(!only_audio(b"video\naudio\n"));
+        assert!(only_audio(b"audio\r\n"));
+        assert!(only_audio(b"audio\n"));
+    }
 
     #[test]
     fn cover_colors_ignore_greys_and_follow_the_artwork() {
@@ -77,7 +121,7 @@ impl Player {
         }
         let image_path = thumb_path(path);
         if !image_path.exists() {
-            if !thumb_none_path(path).exists() {
+            if !cached_audio_only(path) {
                 self.request_thumb(ctx, path);
             }
             return None;

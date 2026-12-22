@@ -23,7 +23,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build Layer (release)
-        run: cargo build --release --bin layer
+        run: cargo build --locked --release --bin layer
 
       - name: Assemble portable bundle
         shell: pwsh
@@ -39,9 +39,31 @@ jobs:
           if (Test-Path "README.md") { Copy-Item "README.md" "$out/README.md" }
           if (Test-Path "assets/fonts/LICENSE.txt") { Copy-Item "assets/fonts/LICENSE.txt" "$out/FONT-LICENSE.txt" }
 
-          # yt-dlp
+          # La distribución descomprimida evita extraer el programa en cada canción.
           Write-Host "Downloading yt-dlp..."
-          Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "$bin/yt-dlp.exe"
+          $yt = "$tmp/yt-dlp_win.zip"
+          $ytRelease = "https://github.com/yt-dlp/yt-dlp/releases/latest/download"
+          Invoke-WebRequest -Uri "$ytRelease/yt-dlp_win.zip" -OutFile $yt
+          $checksums = (Invoke-WebRequest -Uri "$ytRelease/SHA2-256SUMS").Content
+          if ($checksums -is [byte[]]) { $checksums = [Text.Encoding]::UTF8.GetString($checksums) }
+          $hash = (Get-FileHash $yt -Algorithm SHA256).Hash
+          if ($checksums -notmatch "(?im)^${hash}\s+yt-dlp_win\.zip\s*$") {
+            throw "El paquete de yt-dlp no coincide con su SHA-256."
+          }
+          Expand-Archive $yt -DestinationPath $bin
+          & "$bin/yt-dlp.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "yt-dlp no arrancó en el paquete portable." }
+
+          # En Windows yt-dlp busca Deno en su propia carpeta.
+          $deno = "$tmp/deno.zip"
+          Invoke-WebRequest -Uri "https://github.com/denoland/deno/releases/download/v2.9.9/deno-x86_64-pc-windows-msvc.zip" -OutFile $deno
+          if ((Get-FileHash $deno -Algorithm SHA256).Hash -ne "efdeb5d780faba02b4af2dddaaae6b360c188f97f0e43774df56e0240b7aeade") {
+            throw "El archivo de Deno no coincide con el SHA-256 publicado."
+          }
+          Expand-Archive $deno -DestinationPath $bin
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/denoland/deno/v2.9.9/LICENSE.md" -OutFile "$bin/Deno-LICENSE.md"
+          & "$bin/deno.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "Deno no arrancó en el paquete portable." }
 
           # ffmpeg & ffprobe
           Write-Host "Downloading ffmpeg/ffprobe..."
@@ -68,12 +90,38 @@ jobs:
           # Include companion DLLs if present next to mpv.exe
           Get-ChildItem -Path $mpvExe.DirectoryName -Filter "*.dll" | Copy-Item -Destination $bin -Force
 
+          # mpv importa este DLL incluso en modo de solo audio. En una VM sin
+          # controladores Vulkan el proceso termina con 0xC0000135 al arrancar.
+          $runtime = "VulkanRT-X64-1.4.370.0-Components"
+          $sha256 = "c6da9e9a9cd77302e93fa4d1c5e1bbe7587abad80108d5dbebebe0d9ee9dd82f"
+          Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/$runtime.zip" -OutFile "$tmp/loader.zip"
+          if ((Get-FileHash "$tmp/loader.zip" -Algorithm SHA256).Hash -ne $sha256) {
+            throw "El archivo de LunarG no coincide con el SHA-256 publicado."
+          }
+          Expand-Archive "$tmp/loader.zip" -DestinationPath "$tmp/loader"
+          Copy-Item "$tmp/loader/$runtime/x64/vulkan-1.dll" "$bin/vulkan-1.dll"
+          Copy-Item "$tmp/loader/$runtime/VulkanRT-License.txt" "$bin/VulkanRT-License.txt"
+
+          # Comprobar el proceso real antes de empaquetar, sin tarjeta de sonido.
+          $audioTest = @(
+            "--player-operation-mode=cplayer", "--idle=no", "--keep-open=no",
+            "--no-config", "--no-video", "--no-audio-display", "--vo=null",
+            "--ao=null", "--length=0.2", "av://lavfi:sine=duration=0.5"
+          )
+          $player = Start-Process -FilePath "$bin/mpv.exe" -ArgumentList $audioTest -PassThru
+          if (-not $player.WaitForExit(30000)) {
+            $player.Kill()
+            throw "mpv no terminó la prueba de audio."
+          }
+          if ($player.ExitCode -ne 0) { throw "mpv falló con código $($player.ExitCode)." }
+
           @"
           Layer para Windows 10/11 (Portable)
           ===================================
 
           1. Descomprime toda esta carpeta.
           2. Haz doble clic en layer.exe.
+          Si quieres abrir Layer desde el escritorio, crea un acceso directo. Conserva layer.exe junto a bin/.
           No necesitas instalar mpv, ffmpeg ni yt-dlp por separado; ya estan en la carpeta bin/.
           (curl.exe ya viene integrado en Windows 10/11.)
 
@@ -83,6 +131,21 @@ jobs:
           "@ | Set-Content -Path "$out/LEEME-WINDOWS.txt" -Encoding UTF8
 
           Compress-Archive -Path $out -DestinationPath "dist/Layer-windows-x64.zip" -Force
+
+      - name: Test Layer using the tools in the final ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Expand-Archive "dist/Layer-windows-x64.zip" -DestinationPath "verify"
+          $root = (Resolve-Path "verify/Layer-windows-x64").Path
+          $bin = Join-Path $root "bin"
+          foreach ($file in "layer.exe", "bin/mpv.exe", "bin/vulkan-1.dll", "bin/ffmpeg.exe", "bin/ffprobe.exe", "bin/yt-dlp.exe", "bin/_internal", "bin/deno.exe") {
+            if (!(Test-Path (Join-Path $root $file))) { throw "Falta $file en el ZIP." }
+          }
+          $env:PATH = "$bin;$env:PATH"
+          & "$bin/yt-dlp.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "yt-dlp no abrió desde el ZIP extraído." }
+          cargo test --locked --release --lib --bin layer
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

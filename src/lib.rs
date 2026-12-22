@@ -355,15 +355,101 @@ mod search_tests {
 }
 
 pub fn yt_download(target: &str, on_line: impl FnMut(String)) -> bool {
-    yt_download_opts(target, false, on_line)
+    yt_download_opts(target, false, false, on_line)
+}
+
+// yt-dlp puede salir con éxito sin haber entregado un archivo. Su ruta
+// definitiva solo se conoce después de la conversión y el etiquetado.
+fn valid_duration(seconds: f64, expected: Option<f64>) -> bool {
+    seconds.is_finite()
+        && seconds > 0.0
+        && expected.is_none_or(|reference| (reference - seconds).abs() <= 2.0)
+}
+
+fn downloaded_mp3(path: &Path, expected: Option<f64>) -> bool {
+    if !path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("mp3"))
+        || !path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
+    {
+        return false;
+    }
+    let mut probe = tool_command("ffprobe");
+    probe
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=codec_name:format=duration",
+            "-of",
+            "json",
+            "-i",
+        ])
+        .arg(path);
+    let Some(info) = output_with_timeout(&mut probe, std::time::Duration::from_secs(15))
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
+    else {
+        return false;
+    };
+    info["streams"][0]["codec_name"] == "mp3"
+        && info["format"]["duration"]
+            .as_str()
+            .and_then(|s| s.parse().ok())
+            .is_some_and(|seconds| valid_duration(seconds, expected))
+}
+
+// Una conversión interrumpida puede dejar un MP3 reproducible pero truncado.
+// yt-dlp reutiliza esos archivos si dos intentos comparten carpeta.
+fn download_stage(dir: &Path) -> std::io::Result<PathBuf> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let parent = std::path::absolute(dir)?.join(".layer-partial");
+    fs::create_dir_all(&parent)?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let stage = parent.join(format!("{stamp:x}-{id:x}-{:x}", std::process::id()));
+    fs::create_dir(&stage)?;
+    Ok(stage)
+}
+
+fn publish_mp3(dir: &Path, stage: &Path, record: &str) -> bool {
+    let Some((json, duration)) = record.split_once('\t') else {
+        return false;
+    };
+    let Ok(file) = serde_json::from_str::<PathBuf>(json) else {
+        return false;
+    };
+    let Ok(name) = file.strip_prefix(stage) else {
+        return false;
+    };
+    if name.file_name() != Some(name.as_os_str()) || !downloaded_mp3(&file, duration.parse().ok()) {
+        return false;
+    }
+    let dest = dir.join(name);
+    !dest.exists() && fs::rename(file, dest).is_ok()
 }
 
 // quiet = true: sin barra de progreso (para bajar muchas a la vez)
-fn yt_download_opts(target: &str, quiet: bool, mut on_line: impl FnMut(String)) -> bool {
+fn yt_download_opts(
+    target: &str,
+    quiet: bool,
+    suffix_id: bool,
+    mut on_line: impl FnMut(String),
+) -> bool {
     let dir = music_dir();
-    let _ = fs::create_dir_all(&dir);
+    let Ok(stage) = download_stage(&dir) else {
+        on_line("No pude crear la carpeta temporal de descarga".into());
+        return false;
+    };
     let mut cmd = tool_command("yt-dlp");
     cmd.args([
+        "--ignore-config",
         "-f",
         "bestaudio/best", // solo audio, nunca el video
         "-x",
@@ -384,30 +470,48 @@ fn yt_download_opts(target: &str, quiet: bool, mut on_line: impl FnMut(String)) 
         "5",
         "--socket-timeout",
         "20",
+        "--no-simulate",
+        "--print",
+        "after_move:layer-file=%(filepath)j\t%(duration)s",
     ]);
     if quiet {
         cmd.args(["--quiet", "--no-warnings"]);
     } else {
-        cmd.arg("--newline");
+        cmd.args(["--newline", "--progress"]);
     }
+    let template = if suffix_id {
+        "%(title)s [%(id)s].%(ext)s"
+    } else {
+        "%(title)s.%(ext)s"
+    };
     let child = cmd
-        .arg("-o")
-        .arg(dir.join("%(title)s.%(ext)s"))
+        .arg("--paths")
+        .arg(&stage)
+        .args(["-o", template])
         .arg(target)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn();
-    match child {
+    let success = match child {
         Ok(mut c) => {
+            let mut saved = None;
             if let Some(out) = c.stdout.take() {
-                for line in BufReader::new(out).lines().flatten() {
-                    on_line(line);
+                for line in BufReader::new(out).lines().map_while(Result::ok) {
+                    if let Some(json) = line.strip_prefix("layer-file=") {
+                        saved = Some(json.to_owned());
+                    } else {
+                        on_line(line);
+                    }
                 }
             }
-            c.wait().map(|s| s.success()).unwrap_or(false)
+            c.wait().is_ok_and(|s| s.success())
+                && saved.is_some_and(|record| publish_mp3(&dir, &stage, &record))
         }
         Err(_) => false,
-    }
+    };
+    // Solo quita el directorio vacío. Los restos de un fallo quedan aislados.
+    let _ = fs::remove_dir(stage);
+    success
 }
 
 // ---------- descarga inteligente: salta lo que ya tienes ----------
@@ -432,9 +536,62 @@ enum Msg {
     Done(usize, bool),
 }
 
+#[derive(Clone)]
+struct Download {
+    title: String,
+    id: String,
+    suffix_id: bool,
+}
+
+fn pending_downloads(items: Vec<(String, String)>, existing: &HashSet<String>) -> Vec<Download> {
+    let mut ids = HashSet::new();
+    let mut titles = HashSet::new();
+    let mut pending = Vec::new();
+    for (title, id) in items {
+        if id.is_empty() || !ids.insert(id.clone()) {
+            continue;
+        }
+        // Dos vídeos con el mismo título necesitan rutas distintas.
+        let key = norm_name(&title);
+        let suffix_id = key.is_empty() || !titles.insert(key.clone());
+        let output = if suffix_id {
+            norm_name(&format!("{title} [{id}]"))
+        } else {
+            key
+        };
+        if !existing.contains(&output) {
+            pending.push(Download {
+                title,
+                id,
+                suffix_id,
+            });
+        }
+    }
+    pending
+}
+
+// Nunca mostrar el registro completo de yt-dlp. Puede contener enlaces privados.
+pub fn access_notice(message: &str) -> Option<&'static str> {
+    let message = message.to_ascii_lowercase();
+    if message.contains("not a bot") || (message.contains("sign in to confirm") && message.contains("bot")) {
+        Some("YouTube pide verificación. Intenta de nuevo más tarde.")
+    } else if message.contains("http error 429")
+        || message.contains("http 429")
+        || message.contains("too many requests")
+        || message.contains("rate-limited")
+    {
+        Some("YouTube limitó las solicitudes. Espera antes de reintentar.")
+    } else if message.contains("try again later") {
+        Some("YouTube pide que esperes antes de reintentar.")
+    } else {
+        None
+    }
+}
+
 pub fn yt_download_smart(target: &str, mut on_line: impl FnMut(String)) -> bool {
-    let mut seen: HashSet<String> = list_songs()
+    let seen: HashSet<String> = list_songs()
         .iter()
+        .filter(|p| p.metadata().is_ok_and(|m| m.len() > 0))
         .filter_map(|p| p.file_stem().map(|s| norm_name(&s.to_string_lossy())))
         .collect();
 
@@ -450,8 +607,15 @@ pub fn yt_download_smart(target: &str, mut on_line: impl FnMut(String)) -> bool 
                 Some((t.to_string(), i.to_string()))
             })
             .collect(),
-        _ => {
-            on_line("No pude leer la lista (¿internet / yt-dlp?)".to_string());
+        failed => {
+            let notice = failed
+                .ok()
+                .and_then(|o| access_notice(&String::from_utf8_lossy(&o.stderr)));
+            on_line(
+                notice
+                    .unwrap_or("No pude leer la lista (¿internet / yt-dlp?)")
+                    .into(),
+            );
             return false;
         }
     };
@@ -462,18 +626,11 @@ pub fn yt_download_smart(target: &str, mut on_line: impl FnMut(String)) -> bool 
 
     // se quitan las que ya tienes y las repetidas dentro de la misma lista
     let total = items.len();
-    let mut pending: Vec<(String, String)> = Vec::new();
-    for (title, id) in items {
-        let key = norm_name(&title);
-        if !key.is_empty() && !seen.insert(key) {
-            continue;
-        }
-        pending.push((title, id));
-    }
+    let mut pending = pending_downloads(items, &seen);
     let saltadas = total - pending.len();
     let nw = download_workers();
     on_line(format!(
-        "{} por bajar · {} ya las tenías · {} a la vez",
+        "{} por bajar · {} existentes o repetidas · {} a la vez",
         pending.len(),
         saltadas,
         nw
@@ -494,7 +651,7 @@ pub fn yt_download_smart(target: &str, mut on_line: impl FnMut(String)) -> bool 
         }
         let idx = AtomicUsize::new(0);
         let list = &pending;
-        let mut fails: Vec<(String, String)> = Vec::new();
+        let mut fails = Vec::new();
         let (tx, rx) = mpsc::channel::<Msg>();
         thread::scope(|sc| {
             for _ in 0..nw.min(list.len()) {
@@ -502,11 +659,12 @@ pub fn yt_download_smart(target: &str, mut on_line: impl FnMut(String)) -> bool 
                 let idx = &idx;
                 sc.spawn(move || loop {
                     let i = idx.fetch_add(1, Ordering::Relaxed);
-                    let Some((_, id)) = list.get(i) else { break };
+                    let Some(track) = list.get(i) else { break };
                     let _ = tx.send(Msg::Start(i));
                     let ok = yt_download_opts(
-                        &format!("https://www.youtube.com/watch?v={id}"),
+                        &format!("https://www.youtube.com/watch?v={}", track.id),
                         true,
+                        track.suffix_id,
                         |_| {},
                     );
                     let _ = tx.send(Msg::Done(i, ok));
@@ -515,20 +673,16 @@ pub fn yt_download_smart(target: &str, mut on_line: impl FnMut(String)) -> bool 
             drop(tx);
             for m in rx {
                 match m {
-                    Msg::Start(i) => on_line(format!("Bajando: {}", list[i].0)),
+                    Msg::Start(i) => on_line(format!("Bajando: {}", list[i].title)),
                     Msg::Done(i, true) => {
                         bajadas += 1;
                         hechas += 1;
-                        on_line(format!("Lista: {}", list[i].0));
+                        on_line(format!("Lista: {}", list[i].title));
                         on_line(format!("{hechas}/{total} complete"));
                     }
                     Msg::Done(i, false) => {
                         fails.push(list[i].clone());
-                        on_line(format!("Falló: {}", list[i].0));
-                        if ultima {
-                            hechas += 1;
-                            on_line(format!("{hechas}/{total} complete"));
-                        }
+                        on_line(format!("Falló: {} [{}]", list[i].title, list[i].id));
                     }
                 }
             }
@@ -537,9 +691,48 @@ pub fn yt_download_smart(target: &str, mut on_line: impl FnMut(String)) -> bool 
     }
     let fallas = pending.len();
     on_line(format!(
-        "Listo: {bajadas} nuevas, {saltadas} ya las tenías, {fallas} con error"
+        "Resultado: {bajadas} nuevas, {saltadas} existentes o repetidas, {fallas} con error"
     ));
     fallas == 0
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+
+    #[test]
+    fn verification_is_distinct_from_an_unavailable_track() {
+        assert!(access_notice("Sign in to confirm you’re not a bot").is_some());
+        assert!(access_notice("HTTP Error 429: Too Many Requests").is_some());
+        assert!(access_notice("Video unavailable").is_none());
+        assert!(access_notice("Sign in to confirm your age").is_none());
+    }
+
+    #[test]
+    fn repeated_id_and_same_title_are_different_cases() {
+        let rows = vec![
+            ("Maria".into(), "id1".into()),
+            ("Otro titulo".into(), "id1".into()),
+            ("Maria".into(), "id2".into()),
+        ];
+        let plan = pending_downloads(rows.clone(), &HashSet::new());
+        assert_eq!(plan.len(), 2);
+        assert!(!plan[0].suffix_id);
+        assert!(plan[1].suffix_id);
+        let existing = HashSet::from([norm_name("Maria"), norm_name("Maria [id2]")]);
+        assert!(pending_downloads(rows, &existing).is_empty());
+    }
+
+    #[test]
+    fn missing_or_partial_download_is_not_a_success() {
+        assert!(!downloaded_mp3(Path::new("missing-layer-file.mp3"), None));
+        assert!(!downloaded_mp3(Path::new("track.mp3.part"), None));
+        assert!(!valid_duration(13.8135, Some(208.0)));
+        assert!(!valid_duration(8.0735, Some(173.0)));
+        assert!(!valid_duration(0.0, None));
+        assert!(valid_duration(208.1, Some(208.0)));
+        assert!(valid_duration(173.02, None));
+    }
 }
 
 // ---------- mezcla usando la hora como semilla ----------

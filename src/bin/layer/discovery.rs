@@ -114,11 +114,8 @@ impl Player {
                 ui.spacing_mut().item_spacing.y = 8.;
                 let width = (ui.available_width() - 12.).max(1.);
                 for track in &tracks {
-                    let selected = self
-                        .online
-                        .stream
-                        .as_ref()
-                        .is_some_and(|s| s.track.id == track.id);
+                    let selected = matches!(self.mixer.current(),
+                        Some(queue::Item::Video(t)) if t.id == track.id);
                     let (rect, _) = ui.allocate_exact_size(vec2(width, 86.), Sense::hover());
                     if !ui.is_rect_visible(rect) {
                         continue;
@@ -147,8 +144,7 @@ impl Player {
                     }
                     let button = pos2(hit.right() - 52., rect.center().y);
                     let playing = selected && self.playing_flag.load(Ordering::Acquire);
-                    let starting =
-                        selected && self.online.stream.as_ref().is_some_and(|s| !s.ready);
+                    let starting = selected && self.mixer.loading && self.online.stream.is_some();
                     p.circle_filled(
                         button,
                         20.,
@@ -162,7 +158,7 @@ impl Player {
                         button + vec2(0., 29.),
                         Align2::CENTER_CENTER,
                         if starting {
-                            "Cargando…"
+                            "Cancelar"
                         } else if playing {
                             "Pausar"
                         } else if !selected
@@ -177,7 +173,7 @@ impl Player {
                     );
                     draw_icon(
                         &p,
-                        if playing { Icon::Pause } else { Icon::Play },
+                        if playing || starting { Icon::Pause } else { Icon::Play },
                         button,
                         8.,
                         if selected || response.hovered() {
@@ -203,7 +199,7 @@ impl Player {
                         let label = single_line(&p, text, font, color, limit);
                         p.galley(pos2(x, rect.center().y + y), label, color);
                     }
-                    if response.on_hover_text(&track.title).clicked() && !starting {
+                    if response.on_hover_text(&track.title).clicked() {
                         if selected {
                             self.toggle_playback(None)
                         } else {
