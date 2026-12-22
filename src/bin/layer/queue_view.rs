@@ -53,6 +53,16 @@ impl Player {
                                 }
                             });
                     });
+                    if ui
+                        .button(format!("Precarga: {}", self.mixer.preload.mode.label()))
+                        .on_hover_text("Cambiar modo de precarga en línea")
+                        .clicked()
+                    {
+                        self.mixer.preload.mode = self.mixer.preload.mode.next();
+                        if self.mixer.preload.mode == preload::PreloadMode::Off {
+                            self.mixer.preload.cancel_active();
+                        }
+                    }
                     if ui.button("Vaciar siguientes").clicked() {
                         let q = &mut self.mixer.queue;
                         q.tracks.truncate(q.next_index());
@@ -156,12 +166,12 @@ impl Player {
                     } else {
                         let q = &mut self.mixer.queue;
                         if k == 3 {
-                            q.tracks.remove(i);
+                            q.remove_at(i);
                             if i < start + q.priority {
                                 q.priority -= 1;
                             }
                         } else {
-                            q.tracks.swap(i, if k == 1 { i - 1 } else { i + 1 });
+                            q.swap_at(i, if k == 1 { i - 1 } else { i + 1 });
                         }
                         q.rearranged();
                         self.mixer.save();

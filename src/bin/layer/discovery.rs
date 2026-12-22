@@ -161,10 +161,6 @@ impl Player {
                             "Cancelar"
                         } else if playing {
                             "Pausar"
-                        } else if !selected
-                            && (self.playing_flag.load(Ordering::Acquire) || self.mixer.loading)
-                        {
-                            "Siguiente"
                         } else {
                             "Escuchar"
                         },
@@ -221,6 +217,13 @@ impl Player {
                             }
                         } else {
                             self.save_menu(ui, track);
+                        }
+                        if ui
+                            .button("+")
+                            .on_hover_text("Añadir al final de la cola")
+                            .clicked()
+                        {
+                            self.enqueue(queue::Item::Video(track.clone()), false);
                         }
                         ui.menu_button("⋯", |ui| {
                             if ui.button("Reproducir ahora").clicked() {

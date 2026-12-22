@@ -19,6 +19,7 @@ pub struct Mixer {
     pub offset: f32,
     pub adjust: bool,
     pub imports: imports::Imports,
+    pub preload: preload::Preloader,
 }
 fn read_map(name: &str) -> serde_json::Map<String, Value> {
     fs::read(conf_dir().join(name))
@@ -45,6 +46,7 @@ impl Mixer {
             offset: 0.,
             adjust: false,
             imports: Default::default(),
+            preload: Default::default(),
         }
     }
     pub fn current(&self) -> Option<&Item> {
@@ -71,10 +73,27 @@ impl Player {
         self.online.notice = self.mixer.notice.clone();
     }
     pub fn play_now(&mut self, item: Item) {
-        let i = self.mixer.queue.next_index();
-        self.mixer.queue.tracks.insert(i, item);
-        self.mixer.queue.rearranged();
-        self.play_index(i);
+        let ready_now = match &item {
+            Item::Local(_) => true,
+            Item::Video(t) => {
+                !self.mixer.active
+                    || !self.playing_flag.load(Ordering::Acquire)
+                    || self.aur.offline
+                    || self.local_copy(&t.id).is_some()
+                    || self.mixer.preload.is_ready(&t.id)
+            }
+        };
+        if ready_now {
+            self.mixer.preload.cancel_instant();
+            let i = self.mixer.queue.insert_now(item);
+            self.play_index(i);
+        } else {
+            self.mixer.preload.request_instant(item);
+            if let Some(status) = self.mixer.preload.status_text() {
+                self.mixer.notice = status.clone();
+                self.online.notice = status;
+            }
+        }
     }
     fn local_copy(&self, id: &str) -> Option<PathBuf> {
         let candidate = self.metadata.lock().unwrap().candidate(id)?;
@@ -92,6 +111,7 @@ impl Player {
     }
 
     fn select_index(&mut self, i: usize) {
+        self.mixer.preload.cancel_instant();
         if !self
             .mixer
             .queue
@@ -116,7 +136,7 @@ impl Player {
             tracks.insert(0, selected);
             queue.current = Some(0);
         }
-        queue.tracks = tracks;
+        queue.set_tracks(tracks);
         if self.shuffle {
             queue.randomize(true);
         }
@@ -217,6 +237,7 @@ impl Player {
         };
         match source {
             Item::Local(p) => {
+                self.mixer.preload.set_playing(None);
                 self.mixer
                     .engine
                     .load(&p.to_string_lossy(), start, paused, false, false);
@@ -227,10 +248,12 @@ impl Player {
                 let Some(url) = online::watch_url(&track) else {
                     return;
                 };
+                self.mixer.preload.set_playing(Some(track.id.clone()));
                 // El arranque en frío de yt-dlp en Windows puede superar el límite
                 // del modo rápido y cancelar la petición antes de recibir audio.
                 let regular = cfg!(windows) || self.online.regular_only.contains(&track.id);
                 let cover = self.online.search.thumb(&track.id);
+                let prepared = self.mixer.preload.take_ready_source(&track.id);
 
                 self.online.stream = Some(online::Stream {
                     track,
@@ -247,7 +270,11 @@ impl Player {
                     self.pause_queue("Sin conexión y sin copia local.");
                     return;
                 }
-                self.mixer.engine.load(&url, start, paused, true, regular);
+                if let Some(src) = prepared {
+                    self.mixer.engine.load(&src, start, paused, false, false);
+                } else {
+                    self.mixer.engine.load(&url, start, paused, true, regular);
+                }
             }
         }
         self.mixer.active = true;
@@ -450,7 +477,46 @@ impl Player {
         {
             self.pause_queue("La conexión tardó más de un minuto.");
         }
-        if self.mixer.loading || self.playing_flag.load(Ordering::Acquire) {
+        match self.mixer.preload.poll() {
+            Some(preload::InstantOutcome::Ready(item)) => {
+                self.mixer.preload.cancel_instant();
+                let i = self.mixer.queue.insert_now(item);
+                self.play_index(i);
+            }
+            Some(preload::InstantOutcome::Failed(err)) => {
+                self.mixer.notice = format!("No se pudo preparar la canción: {err}");
+                self.online.notice = self.mixer.notice.clone();
+            }
+            None => {}
+        }
+        if self.mixer.active
+            && !self.mixer.loading
+            && !self.aur.offline
+            && self.mixer.online_hold.is_none()
+            && self.mixer.preload.pending_instant.is_none()
+        {
+            let next_idx = self.mixer.queue.next_index();
+            let n = self.mixer.queue.tracks.len();
+            let candidate = if next_idx < n {
+                Some(next_idx)
+            } else if self.repeat && n > 0 {
+                Some(0)
+            } else {
+                None
+            };
+            if let Some(idx) = candidate {
+                if let Some(Item::Video(track)) = self.mixer.queue.tracks.get(idx).cloned() {
+                    if self.local_copy(&track.id).is_none() {
+                        let entry_id = self.mixer.queue.entry_id(idx).unwrap_or(0);
+                        self.mixer.preload.ensure_background(entry_id, &track);
+                    }
+                }
+            }
+        }
+        if self.mixer.loading
+            || self.playing_flag.load(Ordering::Acquire)
+            || self.mixer.preload.pending_instant.is_some()
+        {
             ctx.request_repaint_after(Duration::from_millis(85));
         }
     }

@@ -141,11 +141,7 @@ impl Player {
         if self.aur.offline || watch_url(&track).is_none() {
             return;
         }
-        if self.playing_flag.load(Ordering::Acquire) || self.mixer.loading {
-            self.enqueue(queue::Item::Video(track), true);
-        } else {
-            self.play_now(queue::Item::Video(track));
-        }
+        self.play_now(queue::Item::Video(track));
     }
 
     pub(super) fn poll_online(&mut self, ctx: &egui::Context) {

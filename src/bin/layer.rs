@@ -29,6 +29,8 @@ mod lyrics;
 #[cfg(test)]
 #[path = "layer/mixed_tests.rs"]
 mod mixed_tests;
+#[path = "layer/preload.rs"]
+mod preload;
 #[path = "layer/mixer.rs"]
 mod mixer;
 #[path = "layer/playback.rs"]
