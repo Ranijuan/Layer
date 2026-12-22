@@ -31,6 +31,8 @@ mod lyrics;
 mod mixed_tests;
 #[path = "layer/preload.rs"]
 mod preload;
+#[path = "layer/updater.rs"]
+mod updater;
 #[path = "layer/mixer.rs"]
 mod mixer;
 #[path = "layer/playback.rs"]
@@ -1008,6 +1010,7 @@ struct Player {
     shuffle: bool,
     repeat: bool,
     mixer: mixer::Mixer,
+    updater: updater::Updater,
     volume: f32,
     video_download: Option<Child>,
     video: video::Player,
@@ -1177,6 +1180,7 @@ impl Player {
             shuffle: st["shuffle"].as_bool().unwrap_or(false),
             repeat: st["repeat"].as_bool().unwrap_or(false),
             mixer: mixer::Mixer::new(st["volume"].as_f64().unwrap_or(0.7).clamp(0., 1.) as f32),
+            updater: updater::Updater::default(),
             volume: st["volume"]
                 .as_f64()
                 .map(|v| (v as f32).clamp(0.0, 1.0))
@@ -1806,6 +1810,8 @@ impl eframe::App for Player {
         self.aur_shell(ctx, current.clone(), now.clone(), playing);
         self.queue_window(ctx);
         self.import_window(ctx);
+        self.updater.poll();
+        self.updater_window(ctx);
 
         // ----- ventana: borrar canción -----
         if let Some(p) = self.confirm.clone() {

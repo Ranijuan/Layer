@@ -609,6 +609,18 @@ impl Player {
                 {
                     self.mixer.open = true;
                 }
+                let update_label = match &self.updater.state {
+                    updater::UpdateState::Available(r) => format!("Actualizar v{}", r.version),
+                    updater::UpdateState::ReadyToRestart(v) => format!("Reiniciar v{v}"),
+                    _ => format!("v{}", updater::installed_version()),
+                };
+                if ui
+                    .button(update_label)
+                    .on_hover_text("Versión y actualizaciones de Layer")
+                    .clicked()
+                {
+                    self.updater.open = true;
+                }
                 if expanded {
                     ui.label(egui::RichText::new("Volumen").small().color(colors().body));
                 } else if ui.button("Ver letra").clicked() {
