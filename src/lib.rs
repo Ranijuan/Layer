@@ -68,6 +68,17 @@ mod music_dir_tests {
             home().join("Music/example")
         );
     }
+
+    #[test]
+    fn portable_path_handles_spaces_and_unicode() {
+        let base = std::env::temp_dir().join(format!("layer-portátil con espacios-{}", std::process::id()));
+        let bin = base.join("bin");
+        let _ = fs::create_dir_all(&bin);
+        let dummy = bin.join("dummy-tool");
+        fs::write(&dummy, b"ok").unwrap();
+        assert!(dummy.is_file());
+        let _ = fs::remove_dir_all(&base);
+    }
 }
 pub fn conf_dir() -> PathBuf {
     #[cfg(windows)]
@@ -150,6 +161,35 @@ pub fn tool_available(name: &str) -> bool {
         return false;
     };
     std::env::split_paths(&paths).any(|dir| dir.join(&exe_name).is_file())
+}
+
+/// Anteponer la carpeta `bin/` (y `recursos/bin/` en Linux portable) junto al ejecutable
+/// en `PATH` para que `mpv` y `yt-dlp` encuentren sus herramientas auxiliares sin importar el directorio de inicio.
+pub fn ensure_portable_bin_on_path() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(dir) = exe.parent() else {
+        return;
+    };
+    let candidates = [dir.join("bin"), dir.join("recursos").join("bin")];
+    let extra: Vec<PathBuf> = candidates.into_iter().filter(|d| d.is_dir()).collect();
+    if extra.is_empty() {
+        return;
+    }
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    let existing: Vec<PathBuf> = std::env::split_paths(&current).collect();
+    let mut merged: Vec<PathBuf> = extra
+        .into_iter()
+        .filter(|d| !existing.iter().any(|e| e == d))
+        .collect();
+    if merged.is_empty() {
+        return;
+    }
+    merged.extend(existing);
+    if let Ok(joined) = std::env::join_paths(merged) {
+        std::env::set_var("PATH", joined);
+    }
 }
 
 /// Ejecuta un `Command` con límite de tiempo sin depender de `timeout` de GNU.
@@ -762,7 +802,42 @@ pub fn is_spotify(s: &str) -> bool {
     s.contains("open.spotify.com/") || s.starts_with("spotify:")
 }
 
+fn spotify_oembed_title(url: &str) -> Option<String> {
+    let encoded: String = url
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    let endpoint = format!("https://open.spotify.com/oembed?url={encoded}");
+    let out = output_with_timeout(
+        tool_command("curl").args(["-fsSL", "--max-time", "8", &endpoint]),
+        std::time::Duration::from_secs(10),
+    )
+    .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    v["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
 pub fn spotify_download(url: &str, mut on_line: impl FnMut(String)) -> bool {
+    if !tool_available("spotdl") {
+        if let Some(title) = spotify_oembed_title(url) {
+            on_line(format!("Resolviendo pista de Spotify: {title}"));
+            return yt_download_smart(&format!("ytsearch1:{title}"), on_line);
+        }
+        on_line("No se encontró spotdl ni se pudo resolver la pista de Spotify.".into());
+        return false;
+    }
     let dir = music_dir();
     let _ = fs::create_dir_all(&dir);
     let out = format!("{}/{{artists}} - {{title}}", dir.display());

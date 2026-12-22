@@ -31,13 +31,14 @@ jobs:
           $ErrorActionPreference = "Stop"
           $out = "dist/Layer-windows-x64"
           $bin = "$out/bin"
+          $licenses = "$out/licenses"
           $tmp = "bundle-tmp"
-          New-Item -ItemType Directory -Force -Path $bin, $tmp | Out-Null
+          New-Item -ItemType Directory -Force -Path $bin, $licenses, $tmp | Out-Null
 
           # Layer executable
           Copy-Item "target/release/layer.exe" "$out/layer.exe"
           if (Test-Path "README.md") { Copy-Item "README.md" "$out/README.md" }
-          if (Test-Path "assets/fonts/LICENSE.txt") { Copy-Item "assets/fonts/LICENSE.txt" "$out/FONT-LICENSE.txt" }
+          if (Test-Path "assets/fonts/LICENSE.txt") { Copy-Item "assets/fonts/LICENSE.txt" "$licenses/FONT-LICENSE.txt" }
 
           # La distribución descomprimida evita extraer el programa en cada canción.
           Write-Host "Downloading yt-dlp..."
@@ -61,7 +62,7 @@ jobs:
             throw "El archivo de Deno no coincide con el SHA-256 publicado."
           }
           Expand-Archive $deno -DestinationPath $bin
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/denoland/deno/v2.9.9/LICENSE.md" -OutFile "$bin/Deno-LICENSE.md"
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/denoland/deno/v2.9.9/LICENSE.md" -OutFile "$licenses/Deno-LICENSE.md"
           & "$bin/deno.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "Deno no arrancó en el paquete portable." }
 
@@ -100,7 +101,7 @@ jobs:
           }
           Expand-Archive "$tmp/loader.zip" -DestinationPath "$tmp/loader"
           Copy-Item "$tmp/loader/$runtime/x64/vulkan-1.dll" "$bin/vulkan-1.dll"
-          Copy-Item "$tmp/loader/$runtime/VulkanRT-License.txt" "$bin/VulkanRT-License.txt"
+          Copy-Item "$tmp/loader/$runtime/VulkanRT-License.txt" "$licenses/VulkanRT-License.txt"
 
           # Comprobar el proceso real antes de empaquetar, sin tarjeta de sonido.
           $audioTest = @(
@@ -128,7 +129,27 @@ jobs:
           Carpeta de musica por defecto:
             %USERPROFILE%\Music\Layer
           Puedes usar otra carpeta definiendo la variable de entorno LAYER_MUSIC_DIR.
-          "@ | Set-Content -Path "$out/LEEME-WINDOWS.txt" -Encoding UTF8
+          "@ | Set-Content -Path "$out/LEEME.txt" -Encoding UTF8
+
+          $versions = [ordered]@{
+            layer = (Select-String -Path "Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+            platform = "windows-x64"
+            yt_dlp = (& "$bin/yt-dlp.exe" --version | Select-Object -First 1).Trim()
+            deno = "2.9.9"
+            vulkan_rt = "1.4.370.0"
+            mpv = (& "$bin/mpv.exe" --version | Select-Object -First 1).Trim()
+            ffmpeg = (& "$bin/ffmpeg.exe" -version | Select-Object -First 1).Trim()
+            hashes = [ordered]@{
+              layer_exe = (Get-FileHash "$out/layer.exe" -Algorithm SHA256).Hash.ToLower()
+              mpv_exe = (Get-FileHash "$bin/mpv.exe" -Algorithm SHA256).Hash.ToLower()
+              ffmpeg_exe = (Get-FileHash "$bin/ffmpeg.exe" -Algorithm SHA256).Hash.ToLower()
+              ffprobe_exe = (Get-FileHash "$bin/ffprobe.exe" -Algorithm SHA256).Hash.ToLower()
+              yt_dlp_exe = (Get-FileHash "$bin/yt-dlp.exe" -Algorithm SHA256).Hash.ToLower()
+              deno_exe = (Get-FileHash "$bin/deno.exe" -Algorithm SHA256).Hash.ToLower()
+              vulkan_1_dll = (Get-FileHash "$bin/vulkan-1.dll" -Algorithm SHA256).Hash.ToLower()
+            }
+          }
+          $versions | ConvertTo-Json -Depth 4 | Set-Content -Path "$out/versions.json" -Encoding UTF8
 
           Compress-Archive -Path $out -DestinationPath "dist/Layer-windows-x64.zip" -Force
 

@@ -2000,6 +2000,7 @@ fn log_line(message: &str) {
 }
 
 fn main() -> eframe::Result<()> {
+    layer::ensure_portable_bin_on_path();
     #[cfg(windows)]
     std::panic::set_hook(Box::new(|info| log_line(&format!("Fallo: {info}"))));
     log_line(concat!("Layer ", env!("CARGO_PKG_VERSION"), " iniciando"));
