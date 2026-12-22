@@ -1916,11 +1916,7 @@ fn lyrics_resume_retries_network_errors_and_ignores_partial_lines() {
 fn review_library_lyrics(limit: Option<usize>, resume: bool) -> std::io::Result<()> {
     use std::io::Write;
     let songs = list_songs();
-    let report = if cfg!(windows) {
-        layer::cache_dir().join("auditoria-letras.jsonl")
-    } else {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("cache-layer/auditoria-letras.jsonl")
-    };
+    let report = layer::cache_dir().join("auditoria-letras.jsonl");
     fs::create_dir_all(report.parent().unwrap())?;
     let (completed, needs_newline) = if resume {
         match fs::read(&report) {

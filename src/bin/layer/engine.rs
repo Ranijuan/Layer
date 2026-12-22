@@ -195,7 +195,10 @@ fn serve(
     let mut interval = Duration::ZERO;
     loop {
         match rx.recv_timeout(Duration::from_millis(45)) {
-            Ok(Value::Null) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Ok(Value::Null) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                let _ = writeln!(ipc, "{}", json!({"command":["quit"]}));
+                break;
+            }
             Ok(msg) => {
                 if msg["request_id"].is_number() || msg["command"][0] == "stop" {
                     current = None;
