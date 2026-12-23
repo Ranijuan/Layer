@@ -31,7 +31,7 @@ Desde la carpeta del proyecto:
 
 El instalador compila `layer` y lo instala como `~/.local/bin/layer`. También crea un lanzador en `~/.local/share/applications/layer.desktop` y respalda los archivos existentes antes de sustituirlos. Para usar otra ubicación absoluta, define `LAYER_INSTALL_PREFIX` antes de ejecutarlo.
 
-La biblioteca predeterminada es `~/Music/Layer`; se puede seleccionar otra con `LAYER_MUSIC_DIR`. Actualmente se indexan archivos MP3 del directorio principal. Los videos descargados se guardan en `cache-layer/videos` dentro de la carpeta del proyecto: conserva esa carpeta de código después de compilar.
+La biblioteca predeterminada es `~/Music/Layer`; se puede seleccionar otra con `LAYER_MUSIC_DIR`. Actualmente se indexan archivos MP3 del directorio principal. Los videos descargados se guardan en `~/.cache/layer/videos`.
 
 </details>
 
@@ -74,7 +74,7 @@ Usa **Buscar** y **Elegir** para vincular cada canción sin fuente confirmada. *
 
 Layer usa el título, los créditos y la duración de mpv para buscar la versión en LRCLIB. Si difiere la duración, puede mostrar texto sin tiempos. Cuando hay marcas disponibles, pulsa **Sincronizar con este video** o **Alinear verso** y selecciona la línea que escuchas. El ajuste se guarda por video. Los botones de medio segundo afinan el desfase. Pulsa el valor central para volver a cero. Un ajuste fijo puede requerir otra alineación si el video incluye cortes intermedios.
 
-El modo offline de **Descargas** desactiva la búsqueda en línea. El audio se guarda en tu biblioteca y el video en `cache-layer/videos`. Las pruebas de red están separadas de la suite local y requieren un perfil temporal.
+El modo offline de **Descargas** desactiva la búsqueda en línea. El audio se guarda en tu biblioteca y el video en `~/.cache/layer/videos`. Las pruebas de red están separadas de la suite local y requieren un perfil temporal.
 
 ## Uso y límites
 
@@ -95,7 +95,7 @@ Los módulos `home`, `navigation` y `stage` dibujan Inicio, navegación y reprod
 
 El código de la interfaz y del reproductor está en `src/bin/layer.rs` y `src/bin/layer/`. El módulo `aur` contiene la interfaz; `artists` y `artist_views`, la agrupación y vistas de artistas; `artwork`, las imágenes; `library_views`, las filas y playlists; `downloads`, el buscador y las descargas; `lyrics`, las letras; `queue` y `playback`, la cola y el estado de MPV; `video`, `video_source` y `video_controller`, la visualización y el origen del video. `src/lib.rs` reúne funciones compartidas para biblioteca y descargas.
 
-Las pruebas especializadas son locales por defecto. Para validar también los videos que ya estén en `cache-layer/videos`, ejecuta `LAYER_TEST_CACHED_VIDEOS=1 ./scripts/test-layer-specialized.sh`.
+Las pruebas especializadas son locales por defecto. Para validar también los videos que ya estén en `~/.cache/layer/videos`, ejecuta `LAYER_TEST_CACHED_VIDEOS=1 ./scripts/test-layer-specialized.sh`.
 
 ## Créditos
 
@@ -103,4 +103,4 @@ Layer es un proyecto de [Ranijuan](https://github.com/Ranijuan). Codex ayudó a 
 
 ## Licencia
 
-El código del proyecto no declara una licencia por ahora. Consulta al autor antes de reutilizarlo o redistribuirlo. Las fuentes Inter incluidas tienen su propia licencia en `assets/fonts/LICENSE.txt`.
+El código del proyecto usa la licencia [MIT](LICENSE). Las fuentes Inter incluidas tienen su propia licencia en `assets/fonts/LICENSE.txt`.
