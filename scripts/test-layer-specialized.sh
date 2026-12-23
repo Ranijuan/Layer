@@ -10,7 +10,7 @@ if [[ ${LAYER_TEST_CACHED_VIDEOS:-0} == 1 ]]; then
     command -v ffprobe >/dev/null
     command -v ffmpeg >/dev/null
     shopt -s nullglob
-    videos=("$HOME"/.cache/layer/videos/*.mp4)
+    videos=(cache-layer/videos/*.mp4)
     if (( ${#videos[@]} == 0 )); then
         printf '%s\n' 'No hay videos guardados para comprobar.'
     fi

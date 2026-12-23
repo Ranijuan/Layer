@@ -176,12 +176,8 @@ fn tile_layout(width: f32) -> (usize, f32) {
 
 impl Player {
     pub(crate) fn toggle_playback(&mut self, _current: Option<&Path>) {
-        if self.mixer.loading && self.online.stream.is_some() {
-            self.pause_queue("Conexión cancelada.");
-        } else if self.mixer.active {
+        if self.mixer.active {
             self.audio_cmd(vec!["cycle".into(), "pause".into()]);
-        } else if self.online.stream.is_some() && self.mixer.online_hold.is_some() {
-            self.mixer.open = true;
         } else if self.mixer.current().is_some() {
             self.start_current(self.saved_pos, false);
         } else if !self.mixer.queue.tracks.is_empty() {
@@ -225,12 +221,8 @@ impl Player {
             (
                 if s.ready {
                     "EN LÍNEA"
-                } else if self.mixer.loading && s.slow() {
-                    "CONEXIÓN LENTA"
-                } else if self.mixer.loading {
-                    "CONECTANDO…"
                 } else {
-                    "COLA EN PAUSA"
+                    "CONECTANDO…"
                 },
                 details.title,
                 details.artist,
@@ -297,13 +289,8 @@ impl Player {
             pos2(b.left, rect.bottom() - height * 0.17 - 21.),
             vec2(142., 42.),
         );
-        let connecting = streaming && self.mixer.loading;
         let action = if empty {
             "Descargas"
-        } else if connecting {
-            "Cancelar"
-        } else if streaming && self.mixer.online_hold.is_some() && !self.mixer.active {
-            "Ver cola"
         } else if playing {
             "Pausar"
         } else {
@@ -322,7 +309,7 @@ impl Player {
         if !empty {
             draw_icon(
                 &p,
-                if playing || connecting { Icon::Pause } else { Icon::Play },
+                if playing { Icon::Pause } else { Icon::Play },
                 button.left_center() + vec2(26., 0.),
                 7.,
                 fg,

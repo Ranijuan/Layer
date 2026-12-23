@@ -192,11 +192,7 @@ impl Downloader {
         *status.lock().unwrap() = "Descargando...".into();
         log.lock().unwrap().clear();
         thread::spawn(move || {
-            let mut summary = None;
             let ok = download_any(&target, |line| {
-                if line.starts_with("Resultado: ") {
-                    summary = Some(line.clone());
-                }
                 if let Some(p) = parse_progress(&line) {
                     *progress.lock().unwrap() = p;
                 }
@@ -206,9 +202,7 @@ impl Downloader {
                     l.remove(0);
                 }
             });
-            *status.lock().unwrap() = if let Some(result) = summary {
-                result
-            } else if ok {
+            *status.lock().unwrap() = if ok {
                 "Listo. Ya aparece en el player.".to_string()
             } else {
                 "Error al descargar (revisa yt-dlp, spotdl y ffmpeg).".to_string()
@@ -274,7 +268,7 @@ impl Downloader {
                 .rounding(egui::Rounding::same(14.0))
                 .inner_margin(egui::Margin::same(12.0))
                 .show(ui, |ui| {
-                    ui.label("Canciones descargadas o ya disponibles");
+                    ui.label("Descarga en curso");
                     ui.add(
                         egui::ProgressBar::new(frac)
                             .text(format!("{d}/{t}  ·  {}%", (frac * 100.0) as u32)),
