@@ -1,0 +1,91 @@
+LAYER PARA WINDOWS 10 | RESULTADOS DE E5 Y E6
+Resumen técnico preparado el 26 de diciembre de 2026
+
+QUÉ CONSERVAR COMO REFERENCIA
+
+E5 es la candidata portátil que se usó para probar la aplicación completa.
+E6 corresponde a ensayos de rendimiento, cola y gestión de errores. Usó
+herramientas de E5. Para comparar los próximos cambios de reproducción
+instantánea y precarga, conviene repetir la misma secuencia de pruebas en
+el ZIP exacto que se vaya a publicar.
+
+Este resumen se basa en resultados exportados de Windows el 22 de diciembre
+y en la documentación de pruebas del proyecto. Una captura del día 26
+confirma que seguían presentes los dos conjuntos de pruebas. En esta revisión
+no se ejecutaron nuevas pruebas en Windows. Se excluyen los datos del equipo,
+el inventario de archivos y la información del perfil.
+
+1. PRUEBAS DE LA APLICACIÓN PORTÁTIL E5
+
+Las 63 pruebas automáticas de Windows terminaron sin fallos. Cinco cubrían
+la biblioteca y 58 la aplicación. También se comprobó el uso desde una ruta
+con espacios y tildes. Al pasar de una pista local a otra en línea y volver
+a una local, Layer mantuvo el mismo proceso de reproducción. Al cerrar la
+aplicación, los dos procesos terminaron en ese ensayo.
+
+La cola mixta contenía dos pistas locales y cien enlaces únicos. Se verificó
+el orden de los cien enlaces en cuatro lecturas. El índice pasó de 0 a 1 y
+después a 3. Al volver a abrir Layer seguía en 3. Otra prueba cargó los cien
+enlaces sobre una biblioteca de mil muestras sin iniciar la reproducción.
+Se comprobó el orden por identificador, sin reproducir las cien pistas enteras.
+
+Recuperación de descargas en Windows
+  Pasada                         Nuevas    Existentes    Fallos    Tiempo
+  Cinco fallos provocados          995             0         5    248,73 s
+  Recuperación                       5           995         0      1,73 s
+  Repetición sin cambios             0         1.000         0      0,44 s
+
+Se usaron muestras de un segundo, cuatro descargas simultáneas y validación
+real de audio. Tras recuperar las cinco respuestas se comprobaron mil archivos
+distintos. Los tiempos miden el ensayo local. Las mil descargas reales por
+internet se hicieron en Arch. En Windows se validaron por separado dos
+descargas reales de 153,205 y 295,613 segundos.
+
+La reproducción en línea fue irregular. Una conexión tardó cerca de medio
+minuto. Otra pista provocó una solicitud de verificación y la cola quedó en
+el índice 3 con 98 pistas pendientes. La copia local sí se pudo reproducir.
+
+2. ENSAYOS DE RENDIMIENTO Y ERRORES E6
+
+En tres arranques en línea con el motor de referencia, la primera señal de
+reproducción con posición y duración positivas llegó a los 11,762 s, 11,396 s
+y 10,915 s. La mediana fue 11,396 s. Las tres pistas avanzaron al menos dos
+segundos. La variante que cambió la caché y los reintentos recibió una
+restricción a los 8,329 s en el primer intento. No hubo reproducción ni se
+llenó la caché. Esa comparación no permite concluir que la variante sea más
+rápida.
+
+La segunda serie de pruebas registró 5 pruebas de biblioteca y 61 de la
+aplicación aprobadas, sin fallos. De las ocho omitidas en la ejecución
+ordinaria, se ejecutó una por separado con un proveedor simulado. Pasó en
+62,86 s. Se observaron los siguientes resultados.
+
+  • Seis cambios locales tardaron entre 79 y 83 ms. El motor mantuvo un único
+    proceso de reproducción y no hizo solicitudes al proveedor.
+  • Se restauraron cien entradas en el mismo orden, con el índice 2 activo.
+  • Tras simular una respuesta HTTP 429, el paso a local, el avance automático,
+    la mezcla y el botón siguiente no generaron consultas adicionales. El
+    reintento manual generó una. La petición de verificación pausó la cola.
+  • Tras tres vídeos privados se detuvo el avance en el índice 4. El caso
+    de espera agotada tardó 60.059 ms.
+  • La selección rápida A → B → A terminó en el índice 1 con un solo proceso
+    de reproducción. Al finalizar no quedaron procesos del simulador.
+
+3. COMPROBACIONES PARA LA SIGUIENTE CANDIDATA
+
+1. Extraer el paquete completo en un perfil limpio y comprobar la reproducción
+   local sin instalar herramientas externas. Repetir en Windows 10 y 11.
+2. Reproducir una canción, añadir dos a la cola y elegir «Reproducir ahora»
+   para una cuarta. La elegida debe empezar y las otras dos deben conservar
+   su orden. Repetir con mezcla y con cambios rápidos A → B → A.
+3. Medir el primer avance de audio en frío y con precarga, usando las mismas
+   pistas. Registrar por separado los intentos bloqueados y los exitosos.
+   Una respuesta de error rápida no cuenta como arranque de audio.
+4. Interrumpir y reanudar una descarga. Ningún archivo incompleto debe aparecer
+   en la biblioteca. Repetir el lote para comprobar que no crea duplicados.
+5. Pasar de una portada en línea a una local, cerrar y reabrir la aplicación.
+   Revisar la portada, la posición, el orden de la cola y el cierre del motor.
+6. Documentar por separado cualquier respuesta HTTP 429 real. El ensayo E6
+   verificó la reacción al error simulado, sin validar el servicio en vivo.
+
+Consultar también PRUEBAS-WINDOWS.md para el historial de incidencias W01–W10.
