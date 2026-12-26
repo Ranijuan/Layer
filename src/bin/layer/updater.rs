@@ -19,7 +19,7 @@ pub struct ReleaseInfo {
     pub notes: String,
     pub asset_name: String,
     pub asset_url: String,
-    pub expected_sha256: Option<String>,
+    pub expected_sha256: String,
     pub kind: PackageKind,
 }
 
@@ -497,22 +497,23 @@ fn fetch_latest_release() -> Result<Option<ReleaseInfo>, String> {
     }
     let assets = json["assets"].as_array().ok_or("Sin archivos en la release.")?;
     let mut min_compat: Option<String> = None;
-    let mut sums_text = String::new();
-    if let Some(sums_url) = assets
+    let sums_name = if cfg!(windows) { "SHA256SUMS" } else { "SHA256SUMS-linux" };
+    let sums_url = assets
         .iter()
-        .find(|a| a["name"].as_str() == Some("SHA256SUMS"))
+        .find(|a| a["name"].as_str() == Some(sums_name))
         .and_then(|a| a["browser_download_url"].as_str())
         .filter(|u| is_trusted_download_url(u))
-    {
-        if let Ok(s_out) = layer::output_with_timeout(
-            layer::tool_command("curl").args(["-fsSL", "--max-time", "8", sums_url]),
-            std::time::Duration::from_secs(10),
-        ) {
-            if s_out.status.success() {
-                sums_text = String::from_utf8_lossy(&s_out.stdout).into_owned();
-            }
-        }
+        .ok_or("La release no incluye sumas SHA-256 para esta plataforma.")?;
+    let s_out = layer::output_with_timeout(
+        layer::tool_command("curl").args(["-fsSL", "--max-time", "8", sums_url]),
+        std::time::Duration::from_secs(10),
+    )
+    .map_err(|e| format!("No se pudieron descargar las sumas SHA-256: {e}"))?;
+    if !s_out.status.success() {
+        return Err("No se pudieron descargar las sumas SHA-256.".into());
     }
+    let sums_text = String::from_utf8(s_out.stdout)
+        .map_err(|_| "Las sumas SHA-256 no son texto válido.".to_string())?;
     if let Some(manifest_url) = assets
         .iter()
         .find(|a| a["name"].as_str() == Some("manifest.json"))
@@ -531,7 +532,8 @@ fn fetch_latest_release() -> Result<Option<ReleaseInfo>, String> {
     let (asset_name, asset_url, kind) =
         select_asset(assets, installed_version(), min_compat.as_deref())
             .ok_or("No hay paquete compatible para esta plataforma.")?;
-    let expected_sha256 = parse_sha256_for_asset(&sums_text, &asset_name);
+    let expected_sha256 = parse_sha256_for_asset(&sums_text, &asset_name)
+        .ok_or("El paquete no tiene una suma SHA-256 válida en la release.")?;
     let notes = json["body"].as_str().unwrap_or("").trim().to_string();
     Ok(Some(ReleaseInfo {
         version,
@@ -563,12 +565,10 @@ fn download_and_verify(info: &ReleaseInfo, cancel: &AtomicBool) -> Result<Staged
         let _ = fs::remove_file(&part);
         return Err("La descarga de la actualización falló.".into());
     }
-    if let Some(expected) = &info.expected_sha256 {
-        let actual = sha256_file(&part).map_err(|e| e.to_string())?;
-        if actual != *expected {
-            let _ = fs::remove_file(&part);
-            return Err("Error de integridad SHA-256 en el paquete descargado.".into());
-        }
+    let actual = sha256_file(&part).map_err(|e| e.to_string())?;
+    if actual != info.expected_sha256 {
+        let _ = fs::remove_file(&part);
+        return Err("Error de integridad SHA-256 en el paquete descargado.".into());
     }
     fs::rename(&part, &dest).map_err(|e| e.to_string())?;
     Ok(StagedUpdate {
@@ -618,5 +618,14 @@ mod tests {
         ));
         assert!(!is_trusted_download_url("https://evil.example.com/Layer.zip"));
         assert!(!is_trusted_download_url("http://github.com/Ranijuan/Layer/x.zip"));
+    }
+
+    #[test]
+    fn missing_or_malformed_checksum_is_not_accepted() {
+        let name = "Layer-Windows-x64.zip";
+        assert_eq!(parse_sha256_for_asset("", name), None);
+        assert_eq!(parse_sha256_for_asset("abcd  Layer-Windows-x64.zip", name), None);
+        assert_eq!(parse_sha256_for_asset(&format!("{}  other.zip", "a".repeat(64)), name), None);
+        assert_eq!(parse_sha256_for_asset(&format!("{}  {name}", "a".repeat(64)), name), Some("a".repeat(64)));
     }
 }

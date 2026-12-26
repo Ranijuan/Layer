@@ -1,0 +1,65 @@
+name: Release Linux (x86_64)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libwayland-dev mpv ffmpeg curl
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run automated tests
+        run: cargo test --locked --lib --bin layer
+
+      - name: Build Layer (release)
+        run: cargo build --locked --release --bin layer
+
+      - name: Package Full and Update archives
+        run: |
+          mkdir -p dist/Layer-Linux-x86_64/licenses dist/update-linux/Layer-Linux-x86_64/licenses
+          cp target/release/layer dist/Layer-Linux-x86_64/layer
+          cp target/release/layer dist/update-linux/Layer-Linux-x86_64/layer
+          cp README.md dist/Layer-Linux-x86_64/README.md
+          cp assets/fonts/LICENSE.txt dist/Layer-Linux-x86_64/licenses/FONT-LICENSE.txt
+          cp assets/fonts/LICENSE.txt dist/update-linux/Layer-Linux-x86_64/licenses/FONT-LICENSE.txt
+
+          tar -C dist -czf dist/Layer-Linux-x86_64.tar.gz Layer-Linux-x86_64
+          tar -C dist/update-linux -czf dist/Layer-Linux-x86_64-Update.tar.gz Layer-Linux-x86_64
+          (cd dist && sha256sum Layer-Linux-x86_64.tar.gz Layer-Linux-x86_64-Update.tar.gz > SHA256SUMS-linux)
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Layer-Linux-x86_64
+          path: |
+            dist/Layer-Linux-x86_64.tar.gz
+            dist/Layer-Linux-x86_64-Update.tar.gz
+            dist/SHA256SUMS-linux
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Layer-Linux-x86_64.tar.gz
+            dist/Layer-Linux-x86_64-Update.tar.gz
+            dist/SHA256SUMS-linux
