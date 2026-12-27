@@ -3,11 +3,11 @@
 ## 2026-12-22
 
 - **M0 / M1 (Auditoría VM Windows):**
-  - Se inspeccionó la VM `win10` (`192.168.122.238`, `DESKTOP-UEJRNTT`) vía `virsh send-key`, capturas y servidor HTTP local temporal.
+  - Se inspeccionó la VM local de Windows 10 vía `virsh send-key`, capturas y servidor HTTP local temporal.
   - Se confirmó que no había árbol fuente `.rs` en la VM; solo binarios compilados (`Desktop\layer.exe` de E5/E6 y `Desktop\Layer-test\Layer-windows-x64\layer.exe` de v0.4.0) y datos de prueba en `Layer-E5` / `Layer-E6`.
   - Documentado en `docs/AUDIT-WINDOWS.md`.
 - **M2 (Respaldo y sincronización):**
-  - Se guardó respaldo de los cambios locales previos en `/home/ranijuan/proyectos/respaldos/layer-pre-integration-20261222.patch`.
+  - Se creó un respaldo local de los cambios previos.
   - Se creó la rama `integration/v0.5` y se confirmó el commit `b559c7a` con los 15 archivos modificados de E5/E6 y `docs/AUDIT-WINDOWS.md` / `docs/PRUEBAS-WINDOWS.md`.
 - **M3 (Estabilización de arquitectura):**
   - Commit `d12c277`: eliminada dependencia sin uso `chrono`, reemplazadas rutas dependientes de `CARGO_MANIFEST_DIR` en `video_controller.rs` y `layer.rs` por `layer::cache_dir()`, y envío de `quit` a `mpv` antes de cerrar.
@@ -16,7 +16,7 @@
 - **M5 / M6 (Instant Play y Preload):**
   - Commit `4a26922`: identificadores estables `ids: Vec<u64>` e `insert_now` en `queue.rs`, nuevo módulo `src/bin/layer/preload.rs` (modos `Off`/`Light`/`Smart`/`Full`, caché temporal en `cache_dir()/preload`, validación de `expire=`, cancelación por generación y `AtomicBool`), integración en `mixer.rs`, `online.rs`, `discovery.rs` (botón `+` y reproducción inmediata) y selector de modo en `queue_view.rs`.
 - **M7 (Layer Updater):**
-  - Commit `66668ad`: nuevo módulo `src/bin/layer/updater.rs` con SHA-256 en Rust puro, comparación semver sin pre-lanzamientos, protección Zip-Slip, validación de dominios oficiales de GitHub, detección de `pacman` / rutas de sistema en Linux, y UI discreta en `aur.rs`.
+  - Commit `66668ad`: nuevo módulo `src/bin/layer/updater.rs` con SHA-256 en Rust puro, comparación semver sin pre-lanzamientos, protección Zip-Slip, validación de dominios oficiales de GitHub, detección de `pacman` / rutas de sistema en Linux, y UI discreta en `ui.rs`.
 - **M10 / M11 / M12 (Pruebas, endurecimiento, CI/CD y documentación):**
   - Commit `201c63b`: licencia MIT añadida y `Cargo.lock` actualizado.
   - `src/bin/layer/preload.rs`: `request_instant` pasa `cache_audio = false` para evitar bloquear hasta 45 s antes de iniciar reproducción inmediata.

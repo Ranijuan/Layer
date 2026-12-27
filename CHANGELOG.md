@@ -1,6 +1,16 @@
 # Changelog
 
-## [0.5.0] — candidata a publicación
+## [0.5.1] — 2026-12-27
+
+### Corregido
+- Guardar valida el MP3 generado y rechaza un archivo vacío o dañado sin reemplazar el anterior; las listas se escriben de forma atómica y conservan su contenido si falla el guardado.
+- SHA-256 procesa los paquetes por bloques y rechaza sumas duplicadas o contradictorias.
+- El actualizador ignora ZIP de Windows en Linux y no usa un paquete incremental si la versión mínima es inválida. Valida rutas y restaura respaldos cuando falla una copia.
+- En Windows, Layer cierra mpv antes de actualizar y reinicia; el guion PowerShell usa BOM UTF-8 y admite tildes, apóstrofos y corchetes.
+- El candado libre permite abrir Layer aunque haya un mpv independiente activo. «Reproducir ahora» conserva la prioridad FIFO de «A continuación».
+- Los paquetes Windows fijan y verifican FFmpeg, mpv y sus herramientas; incluyen las licencias y referencias de origen.
+
+## [0.5.0]
 
 ### Añadido
 - **Layer Instant Play** mantiene el audio actual mientras prepara la pista elegida en línea y la inserta después de la canción actual.

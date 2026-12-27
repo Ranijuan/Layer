@@ -209,7 +209,7 @@ pub(super) fn write(songs: &[PathBuf], catalog: &Catalog) -> std::io::Result<()>
             Some(track)
         })
         .collect();
-    super::queue::atomic_write(
+    super::atomic_write(
         &catalog_path(),
         &json!({"root": root, "tracks": tracks}).to_string(),
     )

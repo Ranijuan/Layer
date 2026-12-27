@@ -77,8 +77,7 @@ fn identity(path: Option<&Path>, now: &str) -> Track {
             "json",
         ])
         .arg(path);
-        if let Ok(o) = output_with_timeout(&mut cmd, Duration::from_secs(5))
-        {
+        if let Ok(o) = output_with_timeout(&mut cmd, Duration::from_secs(5)) {
             if let Ok(v) = serde_json::from_slice::<Value>(&o.stdout) {
                 let tags = &v["format"]["tags"];
                 let get = |key: &str| {
@@ -245,7 +244,8 @@ pub(super) fn load(path: Option<&Path>, now: &str, offline: bool, force: bool) -
         norm(&track.title),
         track.duration.round()
     );
-    let cache = layer::cache_dir().join("letras")
+    let cache = layer::cache_dir()
+        .join("letras")
         .join(format!("{}.json", path_key(Path::new(&key))));
     if !force {
         if let Some(v) = fs::read_to_string(&cache)

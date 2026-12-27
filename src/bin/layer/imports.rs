@@ -91,7 +91,7 @@ impl Imports {
             n += 1;
         }
         library.insert(name.clone(), json!({"rows":rows,"warning":draft.warning}));
-        self.message = match queue::atomic_write(&filename(), &json!(library).to_string()) {
+        self.message = match atomic_write(&filename(), &json!(library).to_string()) {
             Ok(()) => format!("Guardada en Mis listas · {name}"),
             Err(_) => {
                 library.remove(&name);

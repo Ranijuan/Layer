@@ -51,10 +51,7 @@ mod music_dir_tests {
     #[test]
     fn music_dir_default_and_custom() {
         assert_eq!(music_dir_from(None), home().join("Music/Layer"));
-        assert_eq!(
-            music_dir_from(Some("".into())),
-            home().join("Music/Layer")
-        );
+        assert_eq!(music_dir_from(Some("".into())), home().join("Music/Layer"));
         assert_eq!(
             music_dir_from(Some("  ".into())),
             home().join("Music/Layer")
@@ -71,7 +68,10 @@ mod music_dir_tests {
 
     #[test]
     fn portable_path_handles_spaces_and_unicode() {
-        let base = std::env::temp_dir().join(format!("layer-portátil con espacios-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!(
+            "layer-portátil con espacios-{}",
+            std::process::id()
+        ));
         let bin = base.join("bin");
         let _ = fs::create_dir_all(&bin);
         let dummy = bin.join("dummy-tool");
@@ -613,7 +613,9 @@ fn pending_downloads(items: Vec<(String, String)>, existing: &HashSet<String>) -
 // Nunca mostrar el registro completo de yt-dlp. Puede contener enlaces privados.
 pub fn access_notice(message: &str) -> Option<&'static str> {
     let message = message.to_ascii_lowercase();
-    if message.contains("not a bot") || (message.contains("sign in to confirm") && message.contains("bot")) {
+    if message.contains("not a bot")
+        || (message.contains("sign in to confirm") && message.contains("bot"))
+    {
         Some("YouTube pide verificación. Intenta de nuevo más tarde.")
     } else if message.contains("http error 429")
         || message.contains("http 429")
@@ -919,9 +921,56 @@ pub fn load_playlist(name: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn save_playlist(name: &str, files: &[String]) {
-    let _ = fs::create_dir_all(playlists_dir());
-    let _ = fs::write(pl_path(name), files.join("\n"));
+pub fn save_playlist(name: &str, files: &[String]) -> std::io::Result<()> {
+    atomic_write(&pl_path(name), &files.join("\n"))
+}
+
+pub fn atomic_write(path: &Path, text: &str) -> std::io::Result<()> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let parent = path
+        .parent()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "ruta sin carpeta"))?;
+    fs::create_dir_all(parent)?;
+    let tmp = path.with_extension(format!(
+        "{}.{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::write(&tmp, text)?;
+    match fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let _ = fs::remove_file(tmp);
+            Err(error)
+        }
+    }
+}
+
+#[cfg(test)]
+mod playlist_write_tests {
+    use super::*;
+
+    #[test]
+    fn atomic_write_failure_preserves_previous_playlist() {
+        let root = std::env::temp_dir().join(format!(
+            "layer-playlist-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let target = root.join("lista.txt");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("anterior"), "anterior.mp3").unwrap();
+        assert!(atomic_write(&target, "nuevo").is_err());
+        assert_eq!(
+            fs::read_to_string(target.join("anterior")).unwrap(),
+            "anterior.mp3"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 }
 
 pub fn delete_playlist(name: &str) {

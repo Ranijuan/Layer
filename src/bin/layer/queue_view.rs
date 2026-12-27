@@ -201,7 +201,7 @@ impl Player {
                         self.mixer
                             .presets
                             .insert(name.to_owned(), serde_json::json!({"tracks":items}));
-                        let saved = queue::atomic_write(
+                        let saved = atomic_write(
                             &conf_dir().join("layer-colas.json"),
                             &serde_json::json!(self.mixer.presets).to_string(),
                         );

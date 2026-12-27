@@ -1,7 +1,8 @@
 //! Actualizador integrado para Windows y Linux usando GitHub Releases.
 //! Verifica integridad SHA-256, origen confiable, rutas seguras y respeta gestores de paquetes.
 use super::*;
-use std::io::Read;
+use sha2::{Digest, Sha256};
+use std::io::{BufReader, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
@@ -44,7 +45,6 @@ enum WorkerMsg {
 struct StagedUpdate {
     version: String,
     archive_path: PathBuf,
-    kind: PackageKind,
 }
 
 pub struct Updater {
@@ -84,7 +84,11 @@ fn stable_version(s: &str) -> Option<(u64, u64, u64)> {
         part.parse().ok()
     }
     let mut parts = s.strip_prefix('v').unwrap_or(s).split('.');
-    let version = (component(parts.next()?)?, component(parts.next()?)?, component(parts.next()?)?);
+    let version = (
+        component(parts.next()?)?,
+        component(parts.next()?)?,
+        component(parts.next()?)?,
+    );
     parts.next().is_none().then_some(version)
 }
 
@@ -103,9 +107,7 @@ pub fn is_safe_archive_entry(name: &str) -> bool {
     if bytes.len() >= 2 && bytes[1] == b':' {
         return false;
     }
-    !name
-        .split(['/', '\\'])
-        .any(|seg| seg == ".." || seg.is_empty() && name.contains(".."))
+    !name.split(['/', '\\']).any(|seg| seg == "..")
 }
 
 pub fn is_trusted_download_url(url: &str) -> bool {
@@ -136,83 +138,47 @@ pub fn is_package_managed(exe: &Path) -> bool {
     }
 }
 
-/// Implementación ligera de SHA-256 (FIPS 180-4) para verificar integridad sin dependencias externas.
-pub fn sha256_hex(data: &[u8]) -> String {
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-    ];
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-    ];
-    let bit_len = (data.len() as u64) * 8;
-    let mut padded = data.to_vec();
-    padded.push(0x80);
-    while (padded.len() % 64) != 56 {
-        padded.push(0);
-    }
-    padded.extend_from_slice(&bit_len.to_be_bytes());
-
-    for chunk in padded.chunks_exact(64) {
-        let mut w = [0u32; 64];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes(chunk[i * 4..i * 4 + 4].try_into().unwrap());
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let temp1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = s0.wrapping_add(maj);
-            hh = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(temp1);
-            d = c;
-            c = b;
-            b = a;
-            a = temp1.wrapping_add(temp2);
-        }
-        for (slot, val) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
-            *slot = slot.wrapping_add(val);
-        }
-    }
-    h.iter().map(|v| format!("{v:08x}")).collect()
+#[cfg(test)]
+fn sha256_hex(data: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(data))
 }
 
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
-    let mut file = fs::File::open(path)?;
-    let mut buf = Vec::new();
-    file.read_to_end(&mut buf)?;
-    Ok(sha256_hex(&buf))
+    let mut file = BufReader::new(fs::File::open(path)?);
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buf)?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buf[..count]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
-fn select_asset(assets: &[Value], current_ver: &str, min_compat: Option<&str>) -> Option<(String, String, PackageKind)> {
+fn select_asset(
+    assets: &[Value],
+    current_ver: &str,
+    min_compat: Option<&str>,
+) -> Option<(String, String, PackageKind)> {
     let (update_name, full_name) = if cfg!(windows) {
         ("Layer-Windows-x64-Update.zip", "Layer-Windows-x64.zip")
     } else {
-        ("Layer-Linux-x86_64-Update.tar.gz", "Layer-Linux-x86_64.tar.gz")
+        (
+            "Layer-Linux-x86_64-Update.tar.gz",
+            "Layer-Linux-x86_64.tar.gz",
+        )
     };
     let can_incremental = min_compat
         .and_then(stable_version)
         .zip(stable_version(current_ver))
         .is_some_and(|(min, current)| min <= current);
     if can_incremental {
-        if let Some(a) = assets.iter().find(|a| a["name"].as_str() == Some(update_name)) {
+        if let Some(a) = assets
+            .iter()
+            .find(|a| a["name"].as_str() == Some(update_name))
+        {
             if let Some(url) = a["browser_download_url"].as_str() {
                 if is_trusted_download_url(url) {
                     return Some((update_name.into(), url.into(), PackageKind::Update));
@@ -222,7 +188,10 @@ fn select_asset(assets: &[Value], current_ver: &str, min_compat: Option<&str>) -
     }
     let legacy = cfg!(windows).then_some("Layer-windows-x64.zip");
     for candidate in std::iter::once(full_name).chain(legacy) {
-        if let Some(a) = assets.iter().find(|a| a["name"].as_str() == Some(candidate)) {
+        if let Some(a) = assets
+            .iter()
+            .find(|a| a["name"].as_str() == Some(candidate))
+        {
             if let Some(url) = a["browser_download_url"].as_str() {
                 if is_trusted_download_url(url) {
                     return Some((candidate.into(), url.into(), PackageKind::Full));
@@ -235,14 +204,20 @@ fn select_asset(assets: &[Value], current_ver: &str, min_compat: Option<&str>) -
 
 fn parse_sha256_for_asset(sums_text: &str, asset_name: &str) -> Option<String> {
     let mut found = None;
-    for line in sums_text.trim_start_matches('\u{feff}').lines().filter(|s| !s.trim().is_empty()) {
+    for line in sums_text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .filter(|s| !s.trim().is_empty())
+    {
         let mut parts = line.split_whitespace();
         let hash = parts.next()?;
         let name = parts.next()?;
         if name.strip_prefix('*').unwrap_or(name) != asset_name {
             continue;
         }
-        if found.is_some() || parts.next().is_some() || hash.len() != 64
+        if found.is_some()
+            || parts.next().is_some()
+            || hash.len() != 64
             || !hash.bytes().all(|b| b.is_ascii_hexdigit())
         {
             return None;
@@ -265,21 +240,96 @@ $exe = '{exe}'
 $zip = '{archive}'
 $old = Get-Process -Id {pid} -ErrorAction SilentlyContinue
 if ($old -and !$old.WaitForExit(15000)) {{ throw 'Layer sigue abierto.' }}
+$exe = [IO.Path]::GetFullPath($exe)
 $appDir = [IO.Path]::GetDirectoryName($exe)
+$appRoot = [IO.Path]::GetFullPath($appDir)
+if (!$appRoot.EndsWith([IO.Path]::DirectorySeparatorChar.ToString())) {{ $appRoot += [IO.Path]::DirectorySeparatorChar }}
 $stage = [IO.Path]::Combine([IO.Path]::GetTempPath(), [guid]::NewGuid().ToString('N'))
-Expand-Archive -LiteralPath $zip -DestinationPath $stage
-$src = Get-ChildItem -LiteralPath $stage -Directory | Select-Object -First 1
-$from = if ($src -and (Test-Path -LiteralPath (Join-Path $src.FullName 'layer.exe'))) {{ $src.FullName }} else {{ $stage }}
-if (!(Test-Path -LiteralPath (Join-Path $from 'layer.exe') -PathType Leaf)) {{ throw 'Falta layer.exe.' }}
-Copy-Item -LiteralPath $exe -Destination ($exe + '.bak') -Force
-Get-ChildItem -LiteralPath $from -Force | ForEach-Object {{
-    Copy-Item -LiteralPath $_.FullName -Destination $appDir -Recurse -Force
+$backup = [IO.Path]::Combine([IO.Path]::GetTempPath(), [guid]::NewGuid().ToString('N'))
+$changed = New-Object System.Collections.Generic.List[string]
+$existing = New-Object System.Collections.Generic.HashSet[string]([StringComparer]::OrdinalIgnoreCase)
+$log = Join-Path $appDir 'layer-log.txt'
+try {{
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archiveFile = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {{
+        foreach ($entry in $archiveFile.Entries) {{
+            $name = $entry.FullName.Replace('\', '/')
+            if ([IO.Path]::IsPathRooted($name) -or $name.Contains(':') -or
+                @($name.TrimEnd('/').Split('/') | Where-Object {{ $_ -eq '..' -or $_ -eq '' }}).Count -gt 0) {{
+                throw "Ruta insegura en el ZIP: $name"
+            }}
+        }}
+    }} finally {{ $archiveFile.Dispose() }}
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)
+    $src = Get-ChildItem -LiteralPath $stage -Directory | Select-Object -First 1
+    $from = if ($src -and (Test-Path -LiteralPath (Join-Path $src.FullName 'layer.exe'))) {{ $src.FullName }} else {{ $stage }}
+    if (!(Test-Path -LiteralPath (Join-Path $from 'layer.exe') -PathType Leaf)) {{ throw 'Falta layer.exe.' }}
+    $files = @(Get-ChildItem -LiteralPath $from -File -Recurse -Force)
+    foreach ($file in $files) {{
+        $relative = $file.FullName.Substring($from.Length).TrimStart('\', '/')
+        $dest = [IO.Path]::GetFullPath((Join-Path $appDir $relative))
+        if (![string]::Equals($dest, $exe, [StringComparison]::OrdinalIgnoreCase) -and
+            !$dest.StartsWith($appRoot, [StringComparison]::OrdinalIgnoreCase)) {{
+            throw "Destino inválido: $relative"
+        }}
+        if (Test-Path -LiteralPath $dest -PathType Leaf) {{ $null = $existing.Add($relative) }}
+    }}
+    New-Item -ItemType Directory -Path $backup | Out-Null
+    foreach ($relative in $existing) {{
+        $saved = Join-Path $backup $relative
+        $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($saved))
+        [IO.File]::Copy((Join-Path $appDir $relative), $saved, $true)
+    }}
+    foreach ($file in $files) {{
+        $relative = $file.FullName.Substring($from.Length).TrimStart('\', '/')
+        $dest = Join-Path $appDir $relative
+        $changed.Add($relative)
+        $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
+        [IO.File]::Copy($file.FullName, $dest, $true)
+    }}
+    $start = [Diagnostics.ProcessStartInfo]::new($exe)
+    $start.WorkingDirectory = $appDir
+    $start.UseShellExecute = $false
+    $newProcess = [Diagnostics.Process]::Start($start)
+    if ($newProcess.WaitForExit(2000) -and $newProcess.ExitCode -ne 0) {{
+        throw "Layer terminó durante el arranque con código $($newProcess.ExitCode)."
+    }}
+    try {{ [IO.File]::AppendAllText($log, [Environment]::NewLine + 'Actualización aplicada y Layer iniciado.', [Text.Encoding]::UTF8) }} catch {{ }}
+}} catch {{
+    $failure = $_.Exception.Message
+    $rollbackErrors = New-Object System.Collections.Generic.List[string]
+    foreach ($relative in $changed) {{
+        try {{
+            $dest = Join-Path $appDir $relative
+            $saved = Join-Path $backup $relative
+            if (Test-Path -LiteralPath $saved -PathType Leaf) {{
+                $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
+                [IO.File]::Copy($saved, $dest, $true)
+            }} elseif (Test-Path -LiteralPath $dest -PathType Leaf) {{
+                [IO.File]::Delete($dest)
+            }}
+        }} catch {{
+            $rollbackErrors.Add("${{relative}}: $($_.Exception.Message)")
+        }}
+    }}
+    if ($rollbackErrors.Count -gt 0) {{ $failure += ' | Restauración: ' + ($rollbackErrors -join '; ') }}
+    try {{ [IO.File]::AppendAllText($log, [Environment]::NewLine + 'Actualización fallida: ' + $failure, [Text.Encoding]::UTF8) }} catch {{ }}
+    if (Test-Path -LiteralPath $exe -PathType Leaf) {{
+        try {{
+            $start = [Diagnostics.ProcessStartInfo]::new($exe)
+            $start.WorkingDirectory = $appDir
+            $start.UseShellExecute = $false
+            $oldProcess = [Diagnostics.Process]::Start($start)
+            if ($oldProcess.WaitForExit(2000) -and $oldProcess.ExitCode -ne 0) {{
+                throw "La versión anterior terminó durante el arranque con código $($oldProcess.ExitCode)."
+            }}
+            try {{ [IO.File]::AppendAllText($log, [Environment]::NewLine + 'Versión anterior reabierta.', [Text.Encoding]::UTF8) }} catch {{ }}
+        }} catch {{
+            try {{ [IO.File]::AppendAllText($log, [Environment]::NewLine + 'No se pudo reabrir Layer: ' + $_.Exception.Message, [Text.Encoding]::UTF8) }} catch {{ }}
+        }}
+    }}
 }}
-# PowerShell 5.1 puede interpretar los corchetes de la ruta como comodines.
-$start = [Diagnostics.ProcessStartInfo]::new($exe)
-$start.WorkingDirectory = $appDir
-$start.UseShellExecute = $false
-$null = [Diagnostics.Process]::Start($start)
 "#
     )
 }
@@ -344,21 +394,28 @@ impl Updater {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            let script = std::env::temp_dir().join(format!("layer-update-{}.ps1", std::process::id()));
+            let script =
+                std::env::temp_dir().join(format!("layer-update-{}.ps1", std::process::id()));
             let ps = windows_update_script(&exe, &staged.archive_path, std::process::id());
             fs::write(&script, ps).map_err(|e| e.to_string())?;
-            let _ = staged.kind;
             let mut command = Command::new("powershell.exe");
             command
                 .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-                .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                ])
                 .arg(&script);
             Ok(command)
         }
         #[cfg(not(windows))]
         {
             let app_dir = exe.parent().ok_or("Directorio inválido")?;
-            let stage_dir = std::env::temp_dir().join(format!("layer-stage-{}", std::process::id()));
+            let stage_dir =
+                std::env::temp_dir().join(format!("layer-stage-{}", std::process::id()));
             let _ = fs::remove_dir_all(&stage_dir);
             fs::create_dir_all(&stage_dir).map_err(|e| e.to_string())?;
             let list_out = std::process::Command::new("tar")
@@ -397,7 +454,6 @@ impl Updater {
             let tmp_bin = app_dir.join(format!(".layer.new.{}", std::process::id()));
             fs::copy(&candidate, &tmp_bin).map_err(|e| e.to_string())?;
             fs::rename(&tmp_bin, &exe).map_err(|e| e.to_string())?;
-            let _ = staged.kind;
             Ok(Command::new(exe))
         }
     }
@@ -499,8 +555,8 @@ fn fetch_latest_release() -> Result<Option<ReleaseInfo>, String> {
     if !out.status.success() {
         return Err("No se pudo consultar GitHub Releases.".into());
     }
-    let json: Value =
-        serde_json::from_slice(&out.stdout).map_err(|_| "Respuesta inválida de GitHub.".to_string())?;
+    let json: Value = serde_json::from_slice(&out.stdout)
+        .map_err(|_| "Respuesta inválida de GitHub.".to_string())?;
     if json["prerelease"].as_bool().unwrap_or(false) || json["draft"].as_bool().unwrap_or(false) {
         return Ok(None);
     }
@@ -509,9 +565,15 @@ fn fetch_latest_release() -> Result<Option<ReleaseInfo>, String> {
     if !semver_gt(&version, installed_version()) {
         return Ok(None);
     }
-    let assets = json["assets"].as_array().ok_or("Sin archivos en la release.")?;
+    let assets = json["assets"]
+        .as_array()
+        .ok_or("Sin archivos en la release.")?;
     let mut min_compat: Option<String> = None;
-    let sums_name = if cfg!(windows) { "SHA256SUMS" } else { "SHA256SUMS-linux" };
+    let sums_name = if cfg!(windows) {
+        "SHA256SUMS"
+    } else {
+        "SHA256SUMS-linux"
+    };
     let sums_url = assets
         .iter()
         .find(|a| a["name"].as_str() == Some(sums_name))
@@ -588,7 +650,6 @@ fn download_and_verify(info: &ReleaseInfo, cancel: &AtomicBool) -> Result<Staged
     Ok(StagedUpdate {
         version: info.version.clone(),
         archive_path: dest,
-        kind: info.kind.clone(),
     })
 }
 
@@ -604,12 +665,128 @@ mod tests {
         assert!(script.as_bytes().starts_with(&[0xef, 0xbb, 0xbf]));
         assert!(script.contains(r"$exe = 'C:\Música de O''Brien [prueba]\layer.exe'"));
         assert!(script.contains(r"$zip = 'C:\O''Brien\Actualización [1].zip'"));
-        assert!(script.contains("Expand-Archive -LiteralPath $zip"));
-        assert!(script.contains("Copy-Item -LiteralPath $exe"));
+        assert!(script.contains("[IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)"));
+        assert!(script.contains("[IO.Compression.ZipFile]::OpenRead($zip)"));
+        assert!(script.contains("Ruta insegura en el ZIP"));
+        assert!(script.contains("$changed.Add($relative)"));
+        assert!(script.contains("Actualización fallida:"));
+        assert!(script.contains("[IO.File]::Copy($saved, $dest, $true)"));
+        assert!(script.contains("$rollbackErrors.Add"));
+        assert!(script.contains("No se pudo reabrir Layer:"));
+        assert!(script.contains("[IO.File]::Delete($dest)"));
         assert!(script.contains("[Diagnostics.ProcessStartInfo]::new($exe)"));
         assert!(script.contains("$start.WorkingDirectory = $appDir"));
         assert!(script.contains("$start.UseShellExecute = $false"));
         assert!(script.contains("[Diagnostics.Process]::Start($start)"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_update_script_success_and_rollback_are_observable() {
+        use std::process::Command;
+
+        fn ps_literal(path: &Path) -> String {
+            path.to_string_lossy().replace('\'', "''")
+        }
+
+        fn run_powershell(script: &Path) {
+            let source = fs::read_to_string(script).expect("leer guion PowerShell de prueba");
+            let source = source.trim_start_matches('\u{feff}');
+            let output = Command::new("powershell.exe")
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"])
+                .arg(source)
+                .output()
+                .expect("iniciar Windows PowerShell 5.1");
+            assert!(
+                output.status.success(),
+                "PowerShell falló ({}):\nstdout:\n{}\nstderr:\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        let unique = format!(
+            "layer-updater-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let root = std::env::temp_dir().join(format!("Música de O'Brien [{unique}]"));
+        fs::create_dir_all(&root).unwrap();
+        let system =
+            PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot")).join("System32");
+        let mut old_process = Command::new("cmd.exe")
+            .args(["/C", "exit", "0"])
+            .spawn()
+            .unwrap();
+        let old_pid = old_process.id();
+        old_process.wait().unwrap();
+
+        for (case, old_name, new_name, should_succeed) in [
+            ("success", "whoami.exe", "hostname.exe", true),
+            ("rollback", "whoami.exe", "invalid.exe", false),
+        ] {
+            let app = root.join(case).join("Layer [prueba]");
+            let package = root.join(case).join("paquete O'Brien");
+            fs::create_dir_all(&app).unwrap();
+            fs::create_dir_all(&package).unwrap();
+            let exe = app.join("layer.exe");
+            let marker = app.join("datos.txt");
+            fs::copy(system.join(old_name), &exe).unwrap();
+            fs::write(&marker, b"anterior").unwrap();
+
+            let packaged_exe = package.join("layer.exe");
+            if new_name == "invalid.exe" {
+                fs::write(&packaged_exe, b"esto no es un ejecutable PE").unwrap();
+            } else {
+                fs::copy(system.join(new_name), &packaged_exe).unwrap();
+            }
+            fs::write(package.join("datos.txt"), b"nuevo").unwrap();
+            let archive = root.join(case).join("Actualización [1].zip");
+            let make_archive = root.join(case).join("crear-zip.ps1");
+            let package_literal = ps_literal(&package);
+            let archive_literal = ps_literal(&archive);
+            fs::write(
+                &make_archive,
+                format!(
+                    "\u{feff}Add-Type -AssemblyName System.IO.Compression.FileSystem\n[IO.Compression.ZipFile]::CreateFromDirectory('{package_literal}', '{archive_literal}')\n"
+                ),
+            )
+            .unwrap();
+            run_powershell(&make_archive);
+
+            let update = windows_update_script(&exe, &archive, old_pid);
+            let update_script = root.join(case).join("actualizar.ps1");
+            fs::write(&update_script, update.as_bytes()).unwrap();
+            run_powershell(&update_script);
+
+            let log = fs::read_to_string(app.join("layer-log.txt")).unwrap();
+            if should_succeed {
+                assert_eq!(fs::read(&marker).unwrap(), b"nuevo", "{log}");
+                assert_eq!(
+                    sha256_file(&exe).unwrap(),
+                    sha256_file(&system.join("hostname.exe")).unwrap(),
+                    "{log}"
+                );
+                assert!(
+                    log.contains("Actualización aplicada y Layer iniciado."),
+                    "{log}"
+                );
+            } else {
+                assert_eq!(
+                    sha256_file(&exe).unwrap(),
+                    sha256_file(&system.join("whoami.exe")).unwrap()
+                );
+                assert_eq!(fs::read(&marker).unwrap(), b"anterior");
+                assert!(log.contains("Actualización fallida:"), "{log}");
+                assert!(log.contains("Versión anterior reabierta."), "{log}");
+            }
+        }
+
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -622,6 +799,22 @@ mod tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn sha256_file_streams_data_larger_than_one_buffer() {
+        let path = std::env::temp_dir().join(format!(
+            "layer-sha256-{}-{}.bin",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let data = vec![0x5a; 2 * 64 * 1024 + 37];
+        fs::write(&path, &data).unwrap();
+        assert_eq!(sha256_file(&path).unwrap(), sha256_hex(&data));
+        fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -646,17 +839,30 @@ mod tests {
         assert!(is_trusted_download_url(
             "https://github.com/Ranijuan/Layer/releases/download/v0.5.0/Layer-Windows-x64.zip"
         ));
-        assert!(!is_trusted_download_url("https://evil.example.com/Layer.zip"));
-        assert!(!is_trusted_download_url("http://github.com/Ranijuan/Layer/x.zip"));
+        assert!(!is_trusted_download_url(
+            "https://evil.example.com/Layer.zip"
+        ));
+        assert!(!is_trusted_download_url(
+            "http://github.com/Ranijuan/Layer/x.zip"
+        ));
     }
 
     #[test]
     fn missing_or_malformed_checksum_is_not_accepted() {
         let name = "Layer-Windows-x64.zip";
         assert_eq!(parse_sha256_for_asset("", name), None);
-        assert_eq!(parse_sha256_for_asset("abcd  Layer-Windows-x64.zip", name), None);
-        assert_eq!(parse_sha256_for_asset(&format!("{}  other.zip", "a".repeat(64)), name), None);
-        assert_eq!(parse_sha256_for_asset(&format!("{}  {name}", "a".repeat(64)), name), Some("a".repeat(64)));
+        assert_eq!(
+            parse_sha256_for_asset("abcd  Layer-Windows-x64.zip", name),
+            None
+        );
+        assert_eq!(
+            parse_sha256_for_asset(&format!("{}  other.zip", "a".repeat(64)), name),
+            None
+        );
+        assert_eq!(
+            parse_sha256_for_asset(&format!("{}  {name}", "a".repeat(64)), name),
+            Some("a".repeat(64))
+        );
     }
 
     #[test]
@@ -667,14 +873,21 @@ mod tests {
             let sums = format!("{first}\r\n{second} *{name}\r\n");
             assert_eq!(parse_sha256_for_asset(&sums, name), None);
         }
-        assert_eq!(parse_sha256_for_asset(&format!("{first} extra"), name), None);
+        assert_eq!(
+            parse_sha256_for_asset(&format!("{first} extra"), name),
+            None
+        );
     }
 
     #[test]
     fn windows_checksums_match_each_zip_with_crlf_and_binary_marker() {
         let full = "Layer-Windows-x64.zip";
         let update = "Layer-Windows-x64-Update.zip";
-        let sums = format!("{}  {full}\r\n{} *{update}\r\n", "A".repeat(64), "B".repeat(64));
+        let sums = format!(
+            "{}  {full}\r\n{} *{update}\r\n",
+            "A".repeat(64),
+            "B".repeat(64)
+        );
         assert_eq!(parse_sha256_for_asset(&sums, full), Some("a".repeat(64)));
         assert_eq!(parse_sha256_for_asset(&sums, update), Some("b".repeat(64)));
         let invalid = format!("{}  {full}", "g".repeat(64));
@@ -685,7 +898,10 @@ mod tests {
         let names = if cfg!(windows) {
             ["Layer-Windows-x64.zip", "Layer-Windows-x64-Update.zip"]
         } else {
-            ["Layer-Linux-x86_64.tar.gz", "Layer-Linux-x86_64-Update.tar.gz"]
+            [
+                "Layer-Linux-x86_64.tar.gz",
+                "Layer-Linux-x86_64-Update.tar.gz",
+            ]
         };
         names.map(|name| {
             serde_json::json!({
@@ -741,7 +957,15 @@ mod tests {
     #[test]
     fn invalid_minimum_version_requires_full_package() {
         let assets = release_assets();
-        for min in ["invalid", "", "0.5", "0.5.0-rc1", "vv0.4.0", "0.04.0", "0.+4.0"] {
+        for min in [
+            "invalid",
+            "",
+            "0.5",
+            "0.5.0-rc1",
+            "vv0.4.0",
+            "0.04.0",
+            "0.+4.0",
+        ] {
             assert_selected(&assets, Some(min), &assets[0], PackageKind::Full);
             assert!(select_asset(&assets[1..], "0.5.0", Some(min)).is_none());
         }

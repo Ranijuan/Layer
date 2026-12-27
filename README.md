@@ -2,13 +2,14 @@
 
 Layer reproduce música local y en línea. La interfaz usa Rust y egui. MPV reproduce el audio, LRCLIB aporta las letras y yt-dlp permite buscar música en YouTube y guardarla cuando lo solicitas.
 
-## Novedades en 0.5.0
+## Novedades en 0.5.1
 
 - **Reproducir ahora:** la canción actual sigue sonando mientras se prepara la elegida.
 - **Precarga** de la siguiente canción en línea.
-- **Actualizador integrado** (experimental), con verificación SHA-256.
+- **Actualizador integrado** valida versiones, plataforma, rutas y SHA-256; restaura respaldos si una actualización falla.
 - **Guardar** rechaza MP3 vacíos o dañados y conserva el archivo anterior.
-- Arreglos al cerrar MPV, al abrir Layer y en el orden de «A continuación».
+- Arreglos al cerrar MPV, al abrir Layer con otro MPV activo y en el orden de «A continuación».
+- El guion de Windows admite rutas con tildes, apóstrofos y corchetes.
 
 Lista completa en el [Changelog](CHANGELOG.md).
 
@@ -16,8 +17,8 @@ Lista completa en el [Changelog](CHANGELOG.md).
 
 | Plataforma | Descarga | Notas |
 | --- | --- | --- |
-| **Arch Linux (x86_64)** | [`Layer-Linux-x86_64.tar.gz`](https://github.com/Ranijuan/Layer/releases/download/v0.5.0/Layer-Linux-x86_64.tar.gz) | Requiere `mpv`, `ffmpeg`, `yt-dlp` y `curl` |
-| **Windows 10 / 11 (x64)** | [`Layer-Windows-x64.zip`](https://github.com/Ranijuan/Layer/releases/download/v0.5.0/Layer-Windows-x64.zip) | Portable, experimental |
+| **Arch Linux (x86_64)** | [`Layer-Linux-x86_64.tar.gz`](https://github.com/Ranijuan/Layer/releases/download/v0.5.1/Layer-Linux-x86_64.tar.gz) | Requiere `mpv`, `ffmpeg`, `yt-dlp` y `curl` |
+| **Windows 10 / 11 (x64)** | [`Layer-Windows-x64.zip`](https://github.com/Ranijuan/Layer/releases/download/v0.5.1/Layer-Windows-x64.zip) | Portable, experimental |
 
 ### Arch Linux: instalar como paquete (recomendado)
 
@@ -32,7 +33,7 @@ Compila Layer e instala las dependencias. Para quitarlo: `sudo pacman -R layer`.
 
 Layer todavía no está en AUR ni en los repositorios de Arch, así que `yay -S layer` y `pacman -S layer` no lo instalan.
 
-### Arch Linux: binario 0.5.0
+### Arch Linux: binario 0.5.1
 
 ```sh
 sudo pacman -S --needed mpv ffmpeg yt-dlp curl
@@ -63,7 +64,7 @@ La biblioteca predeterminada es `~/Music/Layer`; se puede seleccionar otra con `
 
 ### Windows 10 / 11 (Portable)
 
-1. Ve a la [release v0.5.0](https://github.com/Ranijuan/Layer/releases/tag/v0.5.0) y descarga **`Layer-Windows-x64.zip`**.
+1. Ve a la [release v0.5.1](https://github.com/Ranijuan/Layer/releases/tag/v0.5.1) y descarga **`Layer-Windows-x64.zip`**.
 2. Descomprime toda la carpeta.
 3. Haz doble clic en **`layer.exe`**.
 
@@ -119,7 +120,7 @@ cargo build --release --bin layer
 
 Los módulos `home`, `navigation` y `stage` dibujan Inicio, navegación y reproducción. `discovery` muestra resultados y `online` gestiona búsquedas y metadatos. `engine` mantiene un proceso mpv y `mixer` controla la cola mixta. `queue_view` ofrece controles de cola y alineación. `playlist_import` carga listas y `imports` permite revisar las versiones antes de guardarlas. `offline_save` guarda los archivos elegidos.
 
-El código de la interfaz y del reproductor está en `src/bin/layer.rs` y `src/bin/layer/`. El módulo `aur` contiene la interfaz; `artists` y `artist_views`, la agrupación y vistas de artistas; `artwork`, las imágenes; `library_views`, las filas y playlists; `downloads`, el buscador y las descargas; `lyrics`, las letras; `queue` y `playback`, la cola y el estado de MPV; `video`, `video_source` y `video_controller`, la visualización y el origen del video. `src/lib.rs` reúne funciones compartidas para biblioteca y descargas.
+El código de la interfaz y del reproductor está en `src/bin/layer.rs` y `src/bin/layer/`. El módulo `ui` contiene la interfaz; `artists` y `artist_views`, la agrupación y vistas de artistas; `artwork`, las imágenes; `library_views`, las filas y playlists; `downloads`, el buscador y las descargas; `lyrics`, las letras; `queue` y `playback`, la cola y el estado de MPV; `video`, `video_source` y `video_controller`, la visualización y el origen del video. `src/lib.rs` reúne funciones compartidas para biblioteca y descargas.
 
 Las pruebas especializadas son locales por defecto. Para validar también los videos que ya estén en `~/.cache/layer/videos`, ejecuta `LAYER_TEST_CACHED_VIDEOS=1 ./scripts/test-layer-specialized.sh`.
 

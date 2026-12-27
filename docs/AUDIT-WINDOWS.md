@@ -1,8 +1,8 @@
-# Auditoría de la máquina virtual Windows (`win10`)
+# Auditoría de la máquina virtual con Windows 10
 
 **Fecha de auditoría:** 2026-12-22  
-**VM inspeccionada:** `win10` (libvirt `qemu:///system`, IP `192.168.122.238`)  
-**Host / Usuario:** `DESKTOP-UEJRNTT` / `Layer`  
+**Entorno inspeccionado:** VM local de Windows 10
+
 **Sistema operativo:** Microsoft Windows 10 Home, versión `10.0.19045` (Compilación `19045.2965`, 64 bits)  
 **Hardware virtual:** AMD Ryzen 5 7520U (4 núcleos / 4 procesadores lógicos), 7.93 GiB RAM, Adaptador de pantalla básico de Microsoft (`10.0.19041.3636`)
 
@@ -68,12 +68,12 @@ No existe árbol de código fuente Rust (`.rs` / `.git`) ni toolchain de compila
 3. **Demoras y HTTP 403 en `yt-dlp` (`W03`):** resuelto empaquetando `deno.exe` (2.9.9) y usando la distribución descomprimida `yt-dlp_win.zip` (`_internal/`) en lugar del ejecutable autoextraíble único.
 4. **Descargas parciales y falsos 100 % (`W04`, `W05`):** resuelto aislando descargas en `.layer-partial` y validando códec/duración con `ffprobe`.
 5. **Bloqueo/verificación de YouTube (`W07`):** `engine.rs` ahora clasifica errores de bloqueo (`Blocked`) vs pista no disponible (`Unavailable`) sin saltar toda la cola.
-6. **Crash de textura `wgpu` (`W08`):** `aur.rs` retiene `frame_covers` hasta el siguiente cuadro para evitar destruir texturas `egui_texid_Managed` antes de `Queue::submit`.
+6. **Crash de textura `wgpu` (`W08`):** `ui.rs` retiene `frame_covers` hasta el siguiente cuadro para evitar destruir texturas `egui_texid_Managed` antes de `Queue::submit`.
 7. **Falsos negativos de portadas (`W09`):** `thumb_none_path` migrado a `_audio_only_v2` para no cachear fallos de `ffmpeg` como ausencia de carátula.
 8. **Dependencia de rutas del host de compilación en tests (`W10`):** `queue.rs` usa `current_exe()` en lugar de `CARGO_MANIFEST_DIR`.
 
 ### Diferencias entre VM Windows, Linux local y GitHub (`84e1450`)
-- **GitHub (`origin/main` @ `84e1450`):** No contiene aún los 15 archivos modificados localmente (E5/E6: `engine.rs`, `mixer.rs`, `queue.rs`, `queue_view.rs`, `catalog.rs`, `aur.rs`, `artwork.rs`, `downloads.rs`, `home.rs`, `discovery.rs`, `online.rs`, `mixed_tests.rs`, `layer.rs`, `lib.rs`, `.github/workflows/release-windows.yml`).
+- **GitHub (`origin/main` @ `84e1450`):** No contiene aún los 15 archivos modificados localmente (E5/E6: `engine.rs`, `mixer.rs`, `queue.rs`, `queue_view.rs`, `catalog.rs`, `ui.rs`, `artwork.rs`, `downloads.rs`, `home.rs`, `discovery.rs`, `online.rs`, `mixed_tests.rs`, `layer.rs`, `lib.rs`, `.github/workflows/release-windows.yml`).
 - **VM Windows:** Contiene artefactos de prueba en `C:\Users\Layer\Layer-E5`, `C:\Users\Layer\Layer-E6` y `Desktop\Layer-test`. En `Desktop\Layer-test\Layer-windows-x64\LEEME-WINDOWS.txt` aún figuraba el nombre antiguo `ALARMA-TETO` / `TETO_MUSIC_DIR` (corregido en `087f2aa` y en `Desktop\LEEME-WINDOWS.txt`).
 - **Errores o pendientes detectados:**
   - Falta un `versions.json` y carpeta `licenses/` estructurada en el paquete portable de Windows.

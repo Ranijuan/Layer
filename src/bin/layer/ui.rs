@@ -467,7 +467,10 @@ impl Player {
                     .replace(['/', '\\'], "-");
                 if !name.is_empty() {
                     if !self.playlists.contains(&name) {
-                        save_playlist(&name, &[]);
+                        if let Err(error) = save_playlist(&name, &[]) {
+                            self.msg = Some((false, format!("No se pudo crear la lista: {error}")));
+                            return;
+                        }
                     }
                     self.refresh_playlists();
                     self.view = View::Playlist(name);
@@ -565,11 +568,19 @@ impl Player {
                 let connecting = self.mixer.loading && self.online.stream.is_some();
                 if round_button(
                     ui,
-                    if playing || connecting { Icon::Pause } else { Icon::Play },
+                    if playing || connecting {
+                        Icon::Pause
+                    } else {
+                        Icon::Play
+                    },
                     44.0,
                     true,
                     false,
-                    if connecting { "Cancelar conexión" } else { "Reproducir / pausa" },
+                    if connecting {
+                        "Cancelar conexión"
+                    } else {
+                        "Reproducir / pausa"
+                    },
                 )
                 .clicked()
                 {
@@ -897,7 +908,11 @@ impl Player {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Tu música descargada").size(22.0));
             if ui.button("Abrir carpeta").clicked() {
-                let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
+                let opener = if cfg!(windows) {
+                    "explorer"
+                } else {
+                    "xdg-open"
+                };
                 let mut c = Command::new(opener);
                 let _ = fs::create_dir_all(music_dir());
                 c.arg(music_dir());
@@ -1226,14 +1241,18 @@ impl Player {
                     }
                     if ui.button("Guardar playlist").clicked() {
                         let name = format!("{artist} - {album}");
-                        if !self.playlists.contains(&name) {
-                            save_playlist(
-                                &name,
-                                &songs.iter().map(|p| file_name(p)).collect::<Vec<_>>(),
-                            );
+                        if self.playlists.contains(&name) {
+                            self.view = View::Playlist(name);
+                        } else if let Err(error) = save_playlist(
+                            &name,
+                            &songs.iter().map(|p| file_name(p)).collect::<Vec<_>>(),
+                        ) {
+                            self.msg =
+                                Some((false, format!("No se pudo guardar la lista: {error}")));
+                        } else {
                             self.refresh_playlists();
+                            self.view = View::Playlist(name);
                         }
-                        self.view = View::Playlist(name);
                     }
                 });
             });
@@ -1396,7 +1415,9 @@ impl Player {
         let video_visible = self.video_background_active(current.as_deref(), &status);
         let full_cover = self.aur.video_mode == 0
             && !self.aur.turntable_enabled
-            && current.as_ref().is_some_and(|p| self.covers.contains_key(p));
+            && current
+                .as_ref()
+                .is_some_and(|p| self.covers.contains_key(p));
         let has_lyrics =
             status.starts_with("Sincronizada") || status.starts_with("Sin sincronización");
         let header = ui.available_rect_before_wrap();
