@@ -278,15 +278,15 @@ try {{
     New-Item -ItemType Directory -Path $backup | Out-Null
     foreach ($relative in $existing) {{
         $saved = Join-Path $backup $relative
-        New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($saved)) | Out-Null
-        Copy-Item -LiteralPath (Join-Path $appDir $relative) -Destination $saved
+        $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($saved))
+        [IO.File]::Copy((Join-Path $appDir $relative), $saved, $true)
     }}
     foreach ($file in $files) {{
         $relative = $file.FullName.Substring($from.Length).TrimStart('\', '/')
         $dest = Join-Path $appDir $relative
         $changed.Add($relative)
-        New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($dest)) | Out-Null
-        Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
+        $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
+        [IO.File]::Copy($file.FullName, $dest, $true)
     }}
     $start = [Diagnostics.ProcessStartInfo]::new($exe)
     $start.WorkingDirectory = $appDir
@@ -304,9 +304,10 @@ try {{
             $dest = Join-Path $appDir $relative
             $saved = Join-Path $backup $relative
             if (Test-Path -LiteralPath $saved -PathType Leaf) {{
-                Copy-Item -LiteralPath $saved -Destination $dest -Force
+                $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
+                [IO.File]::Copy($saved, $dest, $true)
             }} elseif (Test-Path -LiteralPath $dest -PathType Leaf) {{
-                Remove-Item -LiteralPath $dest -Force
+                [IO.File]::Delete($dest)
             }}
         }} catch {{
             $rollbackErrors.Add("${{relative}}: $($_.Exception.Message)")
@@ -669,10 +670,10 @@ mod tests {
         assert!(script.contains("Ruta insegura en el ZIP"));
         assert!(script.contains("$changed.Add($relative)"));
         assert!(script.contains("Actualización fallida:"));
-        assert!(script.contains("Copy-Item -LiteralPath $saved -Destination $dest -Force"));
+        assert!(script.contains("[IO.File]::Copy($saved, $dest, $true)"));
         assert!(script.contains("$rollbackErrors.Add"));
         assert!(script.contains("No se pudo reabrir Layer:"));
-        assert!(script.contains("Remove-Item -LiteralPath $dest -Force"));
+        assert!(script.contains("[IO.File]::Delete($dest)"));
         assert!(script.contains("[Diagnostics.ProcessStartInfo]::new($exe)"));
         assert!(script.contains("$start.WorkingDirectory = $appDir"));
         assert!(script.contains("$start.UseShellExecute = $false"));
@@ -764,11 +765,12 @@ mod tests {
 
             let log = fs::read_to_string(app.join("layer-log.txt")).unwrap();
             if should_succeed {
+                assert_eq!(fs::read(&marker).unwrap(), b"nuevo", "{log}");
                 assert_eq!(
                     sha256_file(&exe).unwrap(),
-                    sha256_file(&system.join("hostname.exe")).unwrap()
+                    sha256_file(&system.join("hostname.exe")).unwrap(),
+                    "{log}"
                 );
-                assert_eq!(fs::read(&marker).unwrap(), b"nuevo");
                 assert!(
                     log.contains("Actualización aplicada y Layer iniciado."),
                     "{log}"
