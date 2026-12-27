@@ -690,8 +690,8 @@ mod tests {
 
         fn run_powershell(script: &Path) {
             let output = Command::new("powershell.exe")
-                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-                .arg(script)
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"])
+                .arg(format!("& '{}'", ps_literal(script)))
                 .output()
                 .expect("iniciar Windows PowerShell 5.1");
             assert!(
