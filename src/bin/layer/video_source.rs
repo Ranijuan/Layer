@@ -1,7 +1,11 @@
 //! Obtiene el enlace original sin inventar coincidencias por título.
-use serde_json::{json, Value};
-use std::{fs, path::Path, time::{Duration, UNIX_EPOCH}};
 use layer::{output_with_timeout, tool_command};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, UNIX_EPOCH},
+};
 
 pub(super) fn youtube_url(text: &str) -> Option<String> {
     let value = text.trim();
@@ -61,8 +65,8 @@ pub(super) fn find(path: &Path, cache: &Path) -> Result<Option<String>, String> 
         "json",
     ])
     .arg(path);
-    let output = output_with_timeout(&mut cmd, Duration::from_secs(5))
-        .map_err(|e| e.to_string())?;
+    let output =
+        output_with_timeout(&mut cmd, Duration::from_secs(5)).map_err(|e| e.to_string())?;
     if !output.status.success() {
         return Err("No se pudieron leer los metadatos de la canción".into());
     }
@@ -75,7 +79,7 @@ pub(super) fn find(path: &Path, cache: &Path) -> Result<Option<String>, String> 
         .find_map(youtube_url);
     let record =
         json!({"size": size, "modified": modified.to_string(), "url": url, "checked": true});
-    super::queue::atomic_write(cache, &record.to_string()).map_err(|e| e.to_string())?;
+    super::atomic_write(cache, &record.to_string()).map_err(|e| e.to_string())?;
     Ok(url)
 }
 

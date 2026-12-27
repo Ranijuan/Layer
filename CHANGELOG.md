@@ -1,6 +1,17 @@
 # Changelog
 
-## [0.5.0] — candidata a publicación
+## [0.5.1] — en preparación
+
+### Corregido
+- Las listas se escriben atómicamente y muestran errores sin reemplazar el contenido anterior.
+- La verificación SHA-256 de paquetes procesa el archivo por bloques.
+- La aplicación de actualizaciones Windows valida rutas del ZIP y restaura archivos previos si una copia falla.
+- Los paquetes Windows fijan y verifican las descargas de FFmpeg y mpv, e incluyen sus licencias y fuentes.
+
+### Pruebas
+- Pendiente validar el actualizador completo en Windows 10 y ejecutar CI.
+
+## [0.5.0]
 
 ### Añadido
 - **Layer Instant Play** mantiene el audio actual mientras prepara la pista elegida en línea y la inserta después de la canción actual.

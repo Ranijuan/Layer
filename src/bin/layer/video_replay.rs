@@ -1,7 +1,7 @@
 //! Selección conservadora de un fragmento a partir de datos reales de YouTube.
+use layer::{output_with_timeout, tool_command};
 use serde_json::Value;
 use std::{fs, path::Path, time::Duration};
-use layer::{output_with_timeout, tool_command};
 
 pub(super) fn choose(value: &Value) -> Option<u32> {
     let points = value.as_array()?;
@@ -77,7 +77,7 @@ pub(super) fn load(url: &str, cache: &Path) -> Option<u32> {
         return None;
     }
     let data: Value = serde_json::from_slice(&output.stdout).ok()?;
-    let _ = super::queue::atomic_write(cache, &data.to_string());
+    let _ = super::atomic_write(cache, &data.to_string());
     choose(&data)
 }
 

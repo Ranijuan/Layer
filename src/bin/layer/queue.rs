@@ -245,14 +245,6 @@ impl Queue {
     }
 }
 
-pub(super) fn atomic_write(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&tmp, text)?;
-    fs::rename(&tmp, path)
-}
 #[cfg(test)]
 mod tests {
     use super::*;

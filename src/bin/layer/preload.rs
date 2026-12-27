@@ -123,7 +123,10 @@ pub fn cached_audio_path(id: &str) -> Option<PathBuf> {
         return None;
     }
     let path = preload_dir().join(format!("{id}.audio"));
-    if path.metadata().is_ok_and(|m| m.is_file() && m.len() > 16 * 1024) {
+    if path
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() > 16 * 1024)
+    {
         Some(path)
     } else {
         None
@@ -274,7 +277,10 @@ fn download_audio_cache(
     evict_cache_if_needed(&dir, max_bytes, protect_id);
 
     let dest = dir.join(format!("{id}.audio"));
-    if dest.metadata().is_ok_and(|m| m.is_file() && m.len() > 16 * 1024) {
+    if dest
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() > 16 * 1024)
+    {
         return Some(dest);
     }
 
@@ -396,13 +402,24 @@ impl Preloader {
         if self.mode == PreloadMode::Off || self.pending_instant.is_some() {
             return;
         }
-        if self.bg_target.as_ref().is_some_and(|(eid, tid)| *eid == entry_id && tid == &track.id) {
+        if self
+            .bg_target
+            .as_ref()
+            .is_some_and(|(eid, tid)| *eid == entry_id && tid == &track.id)
+        {
             return;
         }
-        if self.mode == PreloadMode::Light && self.resolved.get(&track.id).is_some_and(ResolvedUrl::is_valid) {
+        if self.mode == PreloadMode::Light
+            && self
+                .resolved
+                .get(&track.id)
+                .is_some_and(ResolvedUrl::is_valid)
+        {
             return;
         }
-        if matches!(self.mode, PreloadMode::Smart | PreloadMode::Full) && cached_audio_path(&track.id).is_some() {
+        if matches!(self.mode, PreloadMode::Smart | PreloadMode::Full)
+            && cached_audio_path(&track.id).is_some()
+        {
             return;
         }
         let Some(url) = online::watch_url(track) else {
@@ -434,7 +451,11 @@ impl Preloader {
             self.max_bytes
         };
         let protect = self.active_playing_id.clone();
-        let existing_resolved = self.resolved.get(&track_id).filter(|r| r.is_valid()).cloned();
+        let existing_resolved = self
+            .resolved
+            .get(&track_id)
+            .filter(|r| r.is_valid())
+            .cloned();
 
         thread::spawn(move || {
             let resolved = match existing_resolved {
@@ -493,12 +514,16 @@ impl Preloader {
                 if let Some(pending) = self.pending_instant.take() {
                     if pending.req_id == res.req_id {
                         if res.cached_path.is_some()
-                            || self.resolved.get(&res.track_id).is_some_and(ResolvedUrl::is_valid)
+                            || self
+                                .resolved
+                                .get(&res.track_id)
+                                .is_some_and(ResolvedUrl::is_valid)
                         {
                             outcome = Some(InstantOutcome::Ready(pending.item));
                         } else {
                             outcome = Some(InstantOutcome::Failed(
-                                res.error.unwrap_or_else(|| "No se pudo preparar la canción.".into()),
+                                res.error
+                                    .unwrap_or_else(|| "No se pudo preparar la canción.".into()),
                             ));
                         }
                     }
@@ -509,9 +534,13 @@ impl Preloader {
     }
 
     pub fn status_text(&self) -> Option<String> {
-        self.pending_instant
-            .as_ref()
-            .map(|p| format!("Preparando ({} s): {}…", p.started.elapsed().as_secs(), p.item.label()))
+        self.pending_instant.as_ref().map(|p| {
+            format!(
+                "Preparando ({} s): {}…",
+                p.started.elapsed().as_secs(),
+                p.item.label()
+            )
+        })
     }
 }
 

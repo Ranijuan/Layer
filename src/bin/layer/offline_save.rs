@@ -88,7 +88,9 @@ fn ensure_audio(
             .ok_or_else(|| format!("El MP3 existente no es válido. Revisa {}.", file.display()));
     }
     if !fetch(&file.with_extension("%(ext)s")) || !layer::downloaded_mp3(file, duration) {
-        return Err("No se pudo guardar un MP3 válido. Comprueba la conexión y vuelve a intentar.".into());
+        return Err(
+            "No se pudo guardar un MP3 válido. Comprueba la conexión y vuelve a intentar.".into(),
+        );
     }
     Ok(())
 }
@@ -97,7 +99,9 @@ fn save(track: SearchTrack, with_video: bool) -> Saved {
     let url = online::watch_url(&track).ok_or("Enlace inválido.")?;
     let file = audio_path(&track);
     fs::create_dir_all(music_dir()).map_err(|_| "No se pudo abrir la biblioteca.")?;
-    ensure_audio(&file, track.duration, |output| download(&url, output, false))?;
+    ensure_audio(&file, track.duration, |output| {
+        download(&url, output, false)
+    })?;
     if with_video {
         let dest = video_path(&url);
         if !dest.is_file() {
@@ -136,13 +140,12 @@ pub(super) fn valid_video(path: &Path) -> bool {
         "csv=p=0",
     ])
     .arg(path);
-    output_with_timeout(&mut cmd, Duration::from_secs(10))
-        .is_ok_and(|o| {
-            o.status.success()
-                && String::from_utf8_lossy(&o.stdout)
-                    .lines()
-                    .any(|s| s.trim() == "video")
-        })
+    output_with_timeout(&mut cmd, Duration::from_secs(10)).is_ok_and(|o| {
+        o.status.success()
+            && String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .any(|s| s.trim() == "video")
+    })
 }
 
 impl Saves {

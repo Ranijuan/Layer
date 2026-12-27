@@ -10,5 +10,5 @@ Layer es un reproductor musical multiplataforma en Rust (`edition = 2021`) const
 - **`src/bin/layer/queue.rs` y `src/bin/layer/mixer.rs`**: Cola unificada mixta (pistas locales y enlaces de YouTube) con identificadores estables por entrada (`ids: Vec<u64>`), mezcla reversible (`original`), prioridad FIFO (`enqueue(..., true)`) e inserción inmediata (`insert_now`).
 - **`src/bin/layer/preload.rs`**: Precarga adaptativa en segundo plano y preparación prioritaria para reproducción inmediata (`Preloader`), con caché temporal en `cache_dir()/preload` separada de la biblioteca musical.
 - **`src/bin/layer/updater.rs`**: Actualizador integrado contra GitHub Releases con verificación SHA-256 en Rust puro, protección Zip-Slip, soporte `Update` / `Full` y respeto a gestores de paquetes (`pacman` / rutas de sistema).
-- **`src/bin/layer/aur.rs`, `home.rs`, `discovery.rs`, `queue_view.rs`, `stage.rs`**: Interfaz gráfica de biblioteca, búsqueda local/en línea, cola y reproducción.
+- **`src/bin/layer/ui.rs`, `home.rs`, `discovery.rs`, `queue_view.rs`, `stage.rs`**: Interfaz gráfica de biblioteca, búsqueda local/en línea, cola y reproducción.
 - **`src/bin/layer/video.rs`, `video_controller.rs`, `lyrics.rs`, `lyrics_online.rs`, `artwork.rs`, `artists.rs`**: Reproducción de video, letras sincronizadas (LRCLIB), carátulas y normalización de artistas.

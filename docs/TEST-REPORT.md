@@ -23,7 +23,7 @@ Comando ejecutado: `./scripts/test-layer-specialized.sh` (`cargo test --offline 
 
 ## 2. Auditoría real en VM Windows 10
 
-Ejecutada sobre la VM `win10` (`DESKTOP-UEJRNTT`, Windows 10 Home `10.0.19045`, 4 núcleos, 7.93 GiB RAM) mediante puente HTTP local (`192.168.122.1:18888`) y `virsh`.
+Ejecutada sobre la VM Windows 10 Home `10.0.19045`, 4 núcleos, 7.93 GiB RAM, mediante una VM local.
 
 - Se verificó la ausencia global de `rustc`, `cargo`, `git`, `mpv`, `ffmpeg`, `ffprobe`, `yt-dlp`, `deno`, `node`, `curl`, `spotdl`, `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll` y `vulkan-1.dll`.
 - Se verificaron versiones y SHA-256 de los binarios en `Desktop\bin\` y `Desktop\Layer-test\Layer-windows-x64\bin\`.

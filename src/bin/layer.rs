@@ -1,5 +1,9 @@
-#![cfg_attr(all(windows, not(test), not(debug_assertions)), windows_subsystem = "windows")]
+#![cfg_attr(
+    all(windows, not(test), not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
 use eframe::egui;
+use layer::*;
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -14,9 +18,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use layer::*;
 
-#[path = "layer/aur.rs"]
+#[path = "layer/ui.rs"]
 mod aur;
 #[path = "layer/catalog.rs"]
 mod catalog;
@@ -29,22 +32,22 @@ mod lyrics;
 #[cfg(test)]
 #[path = "layer/mixed_tests.rs"]
 mod mixed_tests;
-#[path = "layer/preload.rs"]
-mod preload;
-#[path = "layer/updater.rs"]
-mod updater;
 #[path = "layer/mixer.rs"]
 mod mixer;
 #[path = "layer/playback.rs"]
 mod playback;
 #[path = "layer/playlist_import.rs"]
 mod playlist_import;
+#[path = "layer/preload.rs"]
+mod preload;
 #[path = "layer/queue.rs"]
 mod queue;
 #[path = "layer/queue_view.rs"]
 mod queue_view;
 #[path = "layer/themes.rs"]
 mod themes;
+#[path = "layer/updater.rs"]
+mod updater;
 #[path = "layer/video.rs"]
 mod video;
 #[path = "layer/video_replay.rs"]
@@ -428,12 +431,14 @@ fn artist_pic_path(artist: &str) -> PathBuf {
     } else {
         key
     };
-    layer::cache_dir().join("artistas")
+    layer::cache_dir()
+        .join("artistas")
         .join(format!("{key}.jpg"))
 }
 
 fn artist_legacy_pic_path(artist: &str) -> PathBuf {
-    layer::cache_dir().join("artistas")
+    layer::cache_dir()
+        .join("artistas")
         .join(format!("{}.jpg", path_key(Path::new(artist))))
 }
 
@@ -562,7 +567,7 @@ fn queue_path() -> PathBuf {
 }
 
 fn write_atomic(path: &Path, text: &str) {
-    let _ = queue::atomic_write(path, text);
+    let _ = atomic_write(path, text);
 }
 
 fn load_state() -> Value {
@@ -1600,13 +1605,17 @@ impl Player {
             .unwrap_or_default()
     }
 
-    fn add_to_playlist(&self, name: &str, p: &Path) {
+    fn add_to_playlist(&mut self, name: &str, p: &Path) -> bool {
         let mut v = load_playlist(name);
         let f = file_name(p);
         if !v.contains(&f) {
             v.push(f);
-            save_playlist(name, &v);
+            if let Err(error) = save_playlist(name, &v) {
+                self.msg = Some((false, format!("No se pudo guardar la lista: {error}")));
+                return false;
+            }
         }
+        true
     }
 
     // aplica lo que pasó en una fila; devuelve true si hay que tocar
@@ -1619,7 +1628,9 @@ impl Player {
             } else {
                 v.push(f);
             }
-            save_playlist(&n, &v);
+            if let Err(error) = save_playlist(&n, &v) {
+                self.msg = Some((false, format!("No se pudo guardar la lista: {error}")));
+            }
             self.refresh_playlists();
         }
         if out.new_pl {
@@ -1896,12 +1907,10 @@ impl eframe::App for Player {
             if make {
                 let name = self.new_pl_name.trim().replace(['/', '\\'], "-");
                 if !name.is_empty() {
-                    if !self.playlists.contains(&name) {
-                        save_playlist(&name, &[]);
+                    if self.add_to_playlist(&name, &p) {
+                        self.refresh_playlists();
+                        self.new_pl_for = None;
                     }
-                    self.add_to_playlist(&name, &p);
-                    self.refresh_playlists();
-                    self.new_pl_for = None;
                 }
             }
             if cancel {

@@ -322,7 +322,11 @@ impl Player {
         if !empty {
             draw_icon(
                 &p,
-                if playing || connecting { Icon::Pause } else { Icon::Play },
+                if playing || connecting {
+                    Icon::Pause
+                } else {
+                    Icon::Play
+                },
                 button.left_center() + vec2(26., 0.),
                 7.,
                 fg,

@@ -54,6 +54,9 @@ jobs:
           Expand-Archive $yt -DestinationPath $bin
           & "$bin/yt-dlp.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "yt-dlp no arrancó en el paquete portable." }
+          $ytLicense = Get-ChildItem -Path $bin -Recurse -Filter "LICENSE" | Select-Object -First 1
+          if (-not $ytLicense) { throw "El ZIP de yt-dlp no incluye LICENSE." }
+          Copy-Item $ytLicense.FullName "$licenses/yt-dlp-LICENSE"
 
           # En Windows yt-dlp busca Deno en su propia carpeta.
           $deno = "$tmp/deno.zip"
@@ -69,25 +72,49 @@ jobs:
           # ffmpeg & ffprobe
           Write-Host "Downloading ffmpeg/ffprobe..."
           $ffmpegZip = "$tmp/ffmpeg.zip"
-          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile $ffmpegZip
+          $ffmpegUrl = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-27-12-42/ffmpeg-n8.1.4-49-gaa9f7a5289-win64-gpl-8.1.zip"
+          $ffmpegSha256 = "19688f227431d611b6239dc84ad6c5081c650aaed4cecaaa9c32cb9d15decfa4"
+          Invoke-WebRequest -Uri $ffmpegUrl -OutFile $ffmpegZip
+          if ((Get-FileHash $ffmpegZip -Algorithm SHA256).Hash -ne $ffmpegSha256) {
+            throw "El ZIP de FFmpeg no coincide con el SHA-256 fijado."
+          }
           Expand-Archive -Path $ffmpegZip -DestinationPath "$tmp/ffmpeg" -Force
           $ffBin = Get-ChildItem -Path "$tmp/ffmpeg" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
           Copy-Item $ffBin.FullName "$bin/ffmpeg.exe"
           Copy-Item (Join-Path $ffBin.DirectoryName "ffprobe.exe") "$bin/ffprobe.exe"
+          $ffLicense = Get-ChildItem -Path "$tmp/ffmpeg" -Recurse -Filter "LICENSE.txt" | Select-Object -First 1
+          if (-not $ffLicense) { throw "El ZIP de FFmpeg no incluye LICENSE.txt." }
+          Copy-Item $ffLicense.FullName "$licenses/FFmpeg-LICENSE.txt"
 
-          # mpv (latest x86_64 release from shinchiro/mpv-winbuild-cmake)
+          # mpv pinned to the dated upstream release.
           Write-Host "Downloading mpv..."
-          $mpvRelease = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers @{ "User-Agent" = "Layer-Release-CI" }
-          $mpvAsset = $mpvRelease.assets | Where-Object { $_.name -match "^mpv-x86_64-[0-9]+-git-.*\.7z$" } | Select-Object -First 1
-          if (-not $mpvAsset) {
-            $mpvAsset = $mpvRelease.assets | Where-Object { $_.name -match "^mpv-x86_64-.*\.7z$" -and $_.name -notmatch "v3" } | Select-Object -First 1
-          }
-          if (-not $mpvAsset) { throw "No se encontró el binario de mpv para Windows x64." }
           $mpvArchive = "$tmp/mpv.7z"
-          Invoke-WebRequest -Uri $mpvAsset.browser_download_url -OutFile $mpvArchive
+          $mpvUrl = "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-x86_64-20261210-git-afd386480c.7z"
+          $mpvSha256 = "f91b579ecbbf620c7dcd4de100e5a79589fb5ea224e9d2e95c78c792d5eea63a"
+          Invoke-WebRequest -Uri $mpvUrl -OutFile $mpvArchive
+          if ((Get-FileHash $mpvArchive -Algorithm SHA256).Hash -ne $mpvSha256) {
+            throw "El archivo de mpv no coincide con el SHA-256 fijado."
+          }
           7z x $mpvArchive "-o$tmp/mpv" -y | Out-Null
           $mpvExe = Get-ChildItem -Path "$tmp/mpv" -Recurse -Filter "mpv.exe" | Select-Object -First 1
           Copy-Item $mpvExe.FullName "$bin/mpv.exe"
+          $mpvLicenses = @(Get-ChildItem -Path "$tmp/mpv" -Recurse -File | Where-Object { $_.Name -match '^(LICENSE|COPYING)' })
+          if (!$mpvLicenses) { throw "El paquete de mpv no incluye sus licencias." }
+          foreach ($license in $mpvLicenses) {
+            Copy-Item $license.FullName (Join-Path $licenses ("mpv-" + $license.Name)) -Force
+          }
+          @(
+            "FFmpeg build: ffmpeg-n8.1.4-49-gaa9f7a5289-win64-gpl-8.1.zip",
+            "Archive: $ffmpegUrl",
+            "SHA-256: $ffmpegSha256",
+            "FFmpeg source: https://github.com/FFmpeg/FFmpeg/commit/aa9f7a5289",
+            "mpv build: mpv-x86_64-20261210-git-afd386480c.7z",
+            "Archive: $mpvUrl",
+            "SHA-256: $mpvSha256",
+            "mpv source: https://github.com/mpv-player/mpv/commit/afd386480c",
+            "mpv build source: https://github.com/shinchiro/mpv-winbuild-cmake/tree/20261210",
+            "yt-dlp source and license: https://github.com/yt-dlp/yt-dlp"
+          ) | Set-Content -Path "$licenses/THIRD-PARTY-SOURCES.txt" -Encoding UTF8
           # Include companion DLLs if present next to mpv.exe
           Get-ChildItem -Path $mpvExe.DirectoryName -Filter "*.dll" | Copy-Item -Destination $bin -Force
 
@@ -155,9 +182,11 @@ jobs:
 
           $upd = "dist/update-win/Layer-Windows-x64"
           New-Item -ItemType Directory -Force -Path "$upd/licenses" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$upd/bin" | Out-Null
           Copy-Item "$out/layer.exe" "$upd/layer.exe"
           Copy-Item "$out/LEEME.txt" "$upd/LEEME.txt"
           Copy-Item "$out/versions.json" "$upd/versions.json"
+          Get-ChildItem -LiteralPath $bin | Copy-Item -Destination "$upd/bin" -Recurse -Force
           Copy-Item "$licenses/*" "$upd/licenses/" -Force
           Compress-Archive -Path $upd -DestinationPath "dist/Layer-Windows-x64-Update.zip" -Force
 
@@ -187,8 +216,11 @@ jobs:
           Expand-Archive "dist/Layer-Windows-x64.zip" -DestinationPath "verify"
           $root = (Resolve-Path "verify/Layer-windows-x64").Path
           $bin = Join-Path $root "bin"
-          foreach ($file in "layer.exe", "bin/mpv.exe", "bin/vulkan-1.dll", "bin/ffmpeg.exe", "bin/ffprobe.exe", "bin/yt-dlp.exe", "bin/_internal", "bin/deno.exe", "versions.json", "LEEME.txt") {
+          foreach ($file in "layer.exe", "bin/mpv.exe", "bin/vulkan-1.dll", "bin/ffmpeg.exe", "bin/ffprobe.exe", "bin/yt-dlp.exe", "bin/_internal", "bin/deno.exe", "versions.json", "LEEME.txt", "licenses/FFmpeg-LICENSE.txt", "licenses/yt-dlp-LICENSE", "licenses/Deno-LICENSE.md", "licenses/VulkanRT-License.txt", "licenses/THIRD-PARTY-SOURCES.txt") {
             if (!(Test-Path (Join-Path $root $file))) { throw "Falta $file en el ZIP." }
+          }
+          if (!(Get-ChildItem (Join-Path $root "licenses") -Filter "mpv-*")) {
+            throw "Falta una licencia de mpv en el ZIP."
           }
           $env:PATH = "$bin;$env:PATH"
           & "$bin/yt-dlp.exe" --version
@@ -220,5 +252,5 @@ jobs:
 
             | Plataforma | Qué descargar / usar | Notas |
             | --- | --- | --- |
-            | **Windows 10 / 11 (x64)** | `Layer-windows-x64.zip` | Portable: descomprime y abre `layer.exe` (incluye `mpv`, `ffmpeg`, `ffprobe` y `yt-dlp` en `bin/`). |
-            | **Arch Linux** | Código fuente (`./install.sh`) | Ver instrucciones en el README principal. |
+            | **Windows 10 / 11 (x64)** | `Layer-Windows-x64.zip` | Portable: descomprime y abre `layer.exe` (incluye `mpv`, `ffmpeg`, `ffprobe` y `yt-dlp` en `bin/`). |
+            | **Arch Linux (x86_64)** | `Layer-Linux-x86_64.tar.gz` | Requiere `mpv`, `ffmpeg`, `yt-dlp` y `curl`. |

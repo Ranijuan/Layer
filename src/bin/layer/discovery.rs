@@ -169,7 +169,11 @@ impl Player {
                     );
                     draw_icon(
                         &p,
-                        if playing || starting { Icon::Pause } else { Icon::Play },
+                        if playing || starting {
+                            Icon::Pause
+                        } else {
+                            Icon::Play
+                        },
                         button,
                         8.,
                         if selected || response.hovered() {
