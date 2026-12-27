@@ -1,13 +1,14 @@
 # Changelog
 
-## [0.5.1]
+## [0.5.1] — 2026-12-27
 
 ### Corregido
-- Las listas se escriben atómicamente y muestran errores sin reemplazar el contenido anterior.
-- La verificación SHA-256 de paquetes procesa el archivo por bloques.
-- La aplicación de actualizaciones Windows valida rutas del ZIP y restaura archivos previos si una copia falla.
-- Los paquetes Windows fijan y verifican las descargas de FFmpeg y mpv, e incluyen sus licencias y fuentes.
-
+- Guardar valida el MP3 generado y rechaza un archivo vacío o dañado sin reemplazar el anterior; las listas se escriben de forma atómica y conservan su contenido si falla el guardado.
+- SHA-256 procesa los paquetes por bloques y rechaza sumas duplicadas o contradictorias.
+- El actualizador ignora ZIP de Windows en Linux y no usa un paquete incremental si la versión mínima es inválida. Valida rutas y restaura respaldos cuando falla una copia.
+- En Windows, Layer cierra mpv antes de actualizar y reinicia; el guion PowerShell usa BOM UTF-8 y admite tildes, apóstrofos y corchetes.
+- El candado libre permite abrir Layer aunque haya un mpv independiente activo. «Reproducir ahora» conserva la prioridad FIFO de «A continuación».
+- Los paquetes Windows fijan y verifican FFmpeg, mpv y sus herramientas; incluyen las licencias y referencias de origen.
 
 ## [0.5.0]
 

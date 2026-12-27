@@ -6,9 +6,10 @@ Layer reproduce música local y en línea. La interfaz usa Rust y egui. MPV repr
 
 - **Reproducir ahora:** la canción actual sigue sonando mientras se prepara la elegida.
 - **Precarga** de la siguiente canción en línea.
-- **Actualizador integrado** (experimental), con verificación SHA-256.
+- **Actualizador integrado** valida versiones, plataforma, rutas y SHA-256; restaura respaldos si una actualización falla.
 - **Guardar** rechaza MP3 vacíos o dañados y conserva el archivo anterior.
-- Arreglos al cerrar MPV, al abrir Layer y en el orden de «A continuación».
+- Arreglos al cerrar MPV, al abrir Layer con otro MPV activo y en el orden de «A continuación».
+- El guion de Windows admite rutas con tildes, apóstrofos y corchetes.
 
 Lista completa en el [Changelog](CHANGELOG.md).
 
