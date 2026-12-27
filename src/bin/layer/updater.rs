@@ -689,9 +689,11 @@ mod tests {
         }
 
         fn run_powershell(script: &Path) {
+            let source = fs::read_to_string(script).expect("leer guion PowerShell de prueba");
+            let source = source.trim_start_matches('\u{feff}');
             let output = Command::new("powershell.exe")
                 .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"])
-                .arg(format!("& '{}'", ps_literal(script)))
+                .arg(source)
                 .output()
                 .expect("iniciar Windows PowerShell 5.1");
             assert!(
