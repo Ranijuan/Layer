@@ -1,6 +1,6 @@
 # Maintainer: Ranijuan <https://github.com/Ranijuan>
 pkgname=layer
-pkgver=0.5.0
+pkgver=0.5.1
 pkgrel=1
 pkgdesc='Reproductor de música local y en línea'
 arch=('x86_64')
@@ -12,7 +12,7 @@ depends=('gcc-libs' 'glibc' 'mpv' 'ffmpeg' 'yt-dlp' 'curl' 'xdg-utils'
 makedepends=('cargo')
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('61f38c3db610bda971027790fcc267a6e8b2c12cb57cfae314f39cebfe857dbb')
+sha256sums=('5ccaebbad0e767f74b4bb06025373ff23a4826cf6fdc9daeb2af1869157db836')
 
 prepare() {
   cd "Layer-$pkgver"
