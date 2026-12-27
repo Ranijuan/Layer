@@ -261,7 +261,7 @@ try {{
             }}
         }}
     }} finally {{ $archiveFile.Dispose() }}
-    Expand-Archive -LiteralPath $zip -DestinationPath $stage
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)
     $src = Get-ChildItem -LiteralPath $stage -Directory | Select-Object -First 1
     $from = if ($src -and (Test-Path -LiteralPath (Join-Path $src.FullName 'layer.exe'))) {{ $src.FullName }} else {{ $stage }}
     if (!(Test-Path -LiteralPath (Join-Path $from 'layer.exe') -PathType Leaf)) {{ throw 'Falta layer.exe.' }}
@@ -665,7 +665,7 @@ mod tests {
         assert!(script.as_bytes().starts_with(&[0xef, 0xbb, 0xbf]));
         assert!(script.contains(r"$exe = 'C:\Música de O''Brien [prueba]\layer.exe'"));
         assert!(script.contains(r"$zip = 'C:\O''Brien\Actualización [1].zip'"));
-        assert!(script.contains("Expand-Archive -LiteralPath $zip"));
+        assert!(script.contains("[IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)"));
         assert!(script.contains("[IO.Compression.ZipFile]::OpenRead($zip)"));
         assert!(script.contains("Ruta insegura en el ZIP"));
         assert!(script.contains("$changed.Add($relative)"));
