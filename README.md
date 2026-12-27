@@ -50,7 +50,7 @@ Si algo falla, revisa `layer-log.txt` junto a `layer.exe`.
 ## Escuchar y guardar música
 
 1. Escribe en el buscador para filtrar tu biblioteca local. Pulsa **En línea** para enviar la búsqueda a YouTube. Si abres primero **En línea**, escribe el nombre y pulsa **Enter** o **Buscar**.
-2. Si estás escuchando música, pulsa **Siguiente** para que el resultado suene después de la canción actual. Cuando el reproductor está en pausa, **Escuchar** inicia la pista. El menú **⋯** también permite reproducir inmediatamente o añadir al final.
+2. Al pulsar una pista en línea o local, Layer aplica **Reproducir ahora** (Instant Play): la inserta justo después de la canción actual sin perder el resto de tu cola. Mientras prepara la pista en línea, la canción actual sigue sonando. Usa **+** para añadir al final o el menú **⋯** para elegir **Reproducir a continuación**.
 3. En **Guardar**, elige **Solo audio** para añadir un MP3 o **Audio + video** para guardar también el video del mismo enlace, hasta 1080p si está disponible. La calidad depende de la fuente. El botón **Mi música** cambia la búsqueda a la biblioteca local.
 4. Pulsa la portada de la barra inferior para abrir **Reproductor**. En **Letra**, pulsa un verso sincronizado para saltar a ese momento. Si desplazas la letra manualmente, pulsa **Sincronizar** para volver a seguir la canción.
 
@@ -96,6 +96,18 @@ Los módulos `home`, `navigation` y `stage` dibujan Inicio, navegación y reprod
 El código de la interfaz y del reproductor está en `src/bin/layer.rs` y `src/bin/layer/`. El módulo `aur` contiene la interfaz; `artists` y `artist_views`, la agrupación y vistas de artistas; `artwork`, las imágenes; `library_views`, las filas y playlists; `downloads`, el buscador y las descargas; `lyrics`, las letras; `queue` y `playback`, la cola y el estado de MPV; `video`, `video_source` y `video_controller`, la visualización y el origen del video. `src/lib.rs` reúne funciones compartidas para biblioteca y descargas.
 
 Las pruebas especializadas son locales por defecto. Para validar también los videos que ya estén en `~/.cache/layer/videos`, ejecuta `LAYER_TEST_CACHED_VIDEOS=1 ./scripts/test-layer-specialized.sh`.
+
+## Precarga y actualizaciones
+
+- **Precarga en línea:** Desde **Cola**, el botón **Precarga** permite alternar entre *Desactivado*, *Ligero*, *Inteligente* (predeterminado) y *Completo*. Prepara la siguiente canción en línea en segundo plano en una caché temporal independiente de tu biblioteca.
+- **Actualizaciones integradas:** El botón de versión en la barra inferior abre **Actualizaciones de Layer**, que consulta GitHub Releases, exige y verifica sumas SHA-256, conserva tus datos y cola, y respeta instalaciones administradas por gestores de paquetes (`pacman` / rutas de sistema). La comprobación automática está desactivada por defecto.
+
+## Documentación técnica
+
+- [Auditoría VM Windows](docs/AUDIT-WINDOWS.md) · [Pruebas Windows E5/E6](docs/PRUEBAS-WINDOWS.md)
+- [Arquitectura](docs/ARCHITECTURE.md) · [Dependencias](docs/DEPENDENCIES.md) · [Windows portable](docs/WINDOWS-PORTABLE.md)
+- [Cola e Instant Play](docs/QUEUE.md) · [Precarga](docs/PRELOAD.md) · [Actualizador](docs/UPDATER.md)
+- [Rendimiento](docs/PERFORMANCE.md) · [Informe de pruebas](docs/TEST-REPORT.md) · [Registro de desarrollo](docs/DEVELOPMENT-LOG.md) · [Changelog](CHANGELOG.md)
 
 ## Créditos
 

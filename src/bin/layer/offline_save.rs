@@ -77,17 +77,27 @@ fn download(url: &str, output: &Path, video: bool) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+fn ensure_audio(
+    file: &Path,
+    duration: Option<f64>,
+    fetch: impl FnOnce(&Path) -> bool,
+) -> Result<(), String> {
+    if file.exists() {
+        return layer::downloaded_mp3(file, duration)
+            .then_some(())
+            .ok_or_else(|| format!("El MP3 existente no es válido. Revisa {}.", file.display()));
+    }
+    if !fetch(&file.with_extension("%(ext)s")) || !layer::downloaded_mp3(file, duration) {
+        return Err("No se pudo guardar un MP3 válido. Comprueba la conexión y vuelve a intentar.".into());
+    }
+    Ok(())
+}
+
 fn save(track: SearchTrack, with_video: bool) -> Saved {
     let url = online::watch_url(&track).ok_or("Enlace inválido.")?;
     let file = audio_path(&track);
     fs::create_dir_all(music_dir()).map_err(|_| "No se pudo abrir la biblioteca.")?;
-    if !file.is_file()
-        && (!download(&url, &file.with_extension("%(ext)s"), false) || !file.is_file())
-    {
-        return Err(
-            "No se pudo guardar el audio. Comprueba la conexión y vuelve a intentar.".into(),
-        );
-    }
+    ensure_audio(&file, track.duration, |output| download(&url, output, false))?;
     if with_video {
         let dest = video_path(&url);
         if !dest.is_file() {
@@ -173,6 +183,26 @@ impl Saves {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_audio_is_never_a_success_even_after_a_successful_download() {
+        let file = std::env::temp_dir().join(format!(
+            "Música de O'Brien [prueba]-{}-{}.mp3",
+            std::process::id(),
+            now_secs()
+        ));
+        assert!(!file.exists());
+        assert!(ensure_audio(&file, None, |_| true).is_err());
+        assert!(ensure_audio(&file, None, |_| {
+            fs::File::create_new(&file).unwrap();
+            true
+        })
+        .is_err());
+        assert!(ensure_audio(&file, None, |_| panic!("no sobrescribir")).is_err());
+        assert_eq!(fs::metadata(&file).unwrap().len(), 0);
+        fs::remove_file(file).unwrap();
+    }
+
     #[test]
     #[ignore = "Usa red y un perfil de prueba aislado para guardar audio y video"]
     fn live_offline_audio_and_video() {

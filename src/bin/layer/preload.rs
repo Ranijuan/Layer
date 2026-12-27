@@ -383,8 +383,9 @@ impl Preloader {
         });
         if let queue::Item::Video(track) = item {
             if let Some(url) = online::watch_url(&track) {
-                let cache_audio = self.mode != PreloadMode::Off;
-                self.spawn_job(req_id, track.id, url, true, cache_audio);
+                // La reproducción inmediata solo espera a resolver la fuente.
+                // Descargarla completa aquí retrasaría la transición hasta 45 s.
+                self.spawn_job(req_id, track.id, url, true, false);
             }
         }
         req_id

@@ -49,10 +49,14 @@ pub struct Engine {
 }
 impl Engine {
     pub fn new(volume: f32) -> Self {
+        Self::start(volume, mpv_socket())
+    }
+
+    fn start(volume: f32, path: PathBuf) -> Self {
         let (tx, rx) = mpsc::channel::<Value>();
         let (out, events) = mpsc::channel();
         let worker = thread::spawn(move || {
-            if let Err(error) = run(volume, rx, &out) {
+            if let Err(error) = run(volume, rx, &out, path) {
                 let _ = out.send(Event::Failed(error.to_string()));
             }
         });
@@ -87,22 +91,29 @@ impl Engine {
         self.generation += 1;
         self.command(vec!["stop".into()]);
     }
-}
-impl Drop for Engine {
-    fn drop(&mut self) {
-        let _ = self.tx.send(Value::Null);
+
+    pub fn shutdown(&mut self) {
         if let Some(worker) = self.worker.take() {
+            let _ = self.tx.send(Value::Null);
             let _ = worker.join();
         }
     }
 }
-
-fn run(volume: f32, rx: mpsc::Receiver<Value>, out: &mpsc::Sender<Event>) -> std::io::Result<()> {
-    let path = mpv_socket();
-    // Una segunda ventana no debe apropiarse de un reproductor abierto.
-    if playback::IpcStream::connect(&path).is_ok() {
-        return Err(std::io::Error::other("Ya hay una sesión de Layer abierta."));
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.shutdown();
     }
+}
+
+fn run(
+    volume: f32,
+    rx: mpsc::Receiver<Value>,
+    out: &mpsc::Sender<Event>,
+    path: PathBuf,
+) -> std::io::Result<()> {
+    // El candado protege la cola. Si el canal ya existe no sabemos a quién
+    // pertenece: no enviar órdenes a ese reproductor ni reemplazar su socket.
+    let path = available_socket(path)?;
     let mut cmd = tool_command("mpv");
     // Layer ya dibuja la interfaz y los vídeos. En Windows, el modo gráfico
     // de mpv puede quedarse abierto después de terminar el audio.
@@ -141,10 +152,71 @@ fn run(volume: f32, rx: mpsc::Receiver<Value>, out: &mpsc::Sender<Event>) -> std
         }
     }
     let mut child = cmd.spawn()?;
+    // Solo el mpv que acabamos de lanzar y sus hijos. El actualizador queda fuera.
+    #[cfg(windows)]
+    let _job = match mpv_job(&child) {
+        Ok(job) => job,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+    };
     let result = serve(&mut child, &path, rx, out);
     let _ = child.kill();
     let _ = child.wait();
     result
+}
+
+#[cfg(windows)]
+fn mpv_job(child: &Child) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::JobObjects::*;
+
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    // SAFETY: el handle nuevo es privado, no heredable y tiene un solo dueño.
+    // El hijo y la estructura de límites viven durante ambas llamadas.
+    unsafe {
+        let raw = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if raw.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let job = OwnedHandle::from_raw_handle(raw);
+        if SetInformationJobObject(
+            raw,
+            JobObjectExtendedLimitInformation,
+            std::ptr::from_ref(&limits).cast(),
+            std::mem::size_of_val(&limits) as u32,
+        ) == 0
+            || AssignProcessToJobObject(raw, child.as_raw_handle()) == 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(job)
+    }
+}
+
+fn available_socket(path: PathBuf) -> std::io::Result<PathBuf> {
+    let free = |p: &Path| {
+        playback::IpcStream::connect(p).is_err_and(|error| {
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            )
+        })
+    };
+    if free(&path) {
+        return Ok(path);
+    }
+    let alternate = path.with_extension(format!("{}.ipc", std::process::id()));
+    if !free(&alternate) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AddrInUse,
+            "Los dos canales de audio están ocupados",
+        ));
+    }
+    Ok(alternate)
 }
 
 fn serve(
@@ -270,6 +342,56 @@ fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn free_lock_allows_start_with_an_unrelated_mpv() {
+        let pid = std::process::id();
+        let lock_path = std::env::temp_dir().join(format!("instance-{pid}.lock"));
+        #[cfg(windows)]
+        let path = PathBuf::from(format!(r"\\.\pipe\layer-busy-{pid}"));
+        #[cfg(unix)]
+        let path = std::env::temp_dir().join(format!("busy-{pid}.sock"));
+        let mut other = Engine::start(0., path.clone());
+        wait_for_socket(&other, &path);
+        let lock = acquire_instance_lock(&lock_path).unwrap().unwrap();
+        assert!(acquire_instance_lock(&lock_path).unwrap().is_none());
+        let alternate = available_socket(path.clone()).unwrap();
+        assert_ne!(alternate, path);
+        let mut own = Engine::start(0., path.clone());
+        wait_for_socket(&own, &alternate);
+        own.shutdown();
+        assert!(playback::IpcStream::connect(&alternate).is_err());
+        assert!(playback::IpcStream::connect(&path).is_ok());
+        other.shutdown();
+        drop(lock);
+        assert!(acquire_instance_lock(&lock_path).unwrap().is_some());
+        fs::remove_file(lock_path).unwrap();
+    }
+
+    #[test]
+    fn shutdown_waits_for_mpv_before_restart() {
+        #[cfg(windows)]
+        let path = PathBuf::from(format!(r"\\.\pipe\layer-close-{}", std::process::id()));
+        #[cfg(unix)]
+        let path = std::env::temp_dir().join(format!("close-{}.sock", std::process::id()));
+        let mut engine = Engine::start(0., path.clone());
+        wait_for_socket(&engine, &path);
+        engine.shutdown();
+        assert!(engine.worker.is_none());
+        assert!(playback::IpcStream::connect(&path).is_err());
+    }
+
+    fn wait_for_socket(engine: &Engine, path: &Path) {
+        let limit = Instant::now() + Duration::from_secs(8);
+        while playback::IpcStream::connect(path).is_err() {
+            if let Ok(Event::Failed(error)) = engine.events.try_recv() {
+                panic!("mpv: {error}");
+            }
+            assert!(Instant::now() < limit, "mpv no abrió el canal de prueba");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     #[test]
     fn provider_blocks_have_priority_across_lines() {
         for text in [

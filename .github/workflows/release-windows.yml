@@ -151,16 +151,43 @@ jobs:
           }
           $versions | ConvertTo-Json -Depth 4 | Set-Content -Path "$out/versions.json" -Encoding UTF8
 
-          Compress-Archive -Path $out -DestinationPath "dist/Layer-windows-x64.zip" -Force
+          Compress-Archive -Path $out -DestinationPath "dist/Layer-Windows-x64.zip" -Force
+
+          $upd = "dist/update-win/Layer-Windows-x64"
+          New-Item -ItemType Directory -Force -Path "$upd/licenses" | Out-Null
+          Copy-Item "$out/layer.exe" "$upd/layer.exe"
+          Copy-Item "$out/LEEME.txt" "$upd/LEEME.txt"
+          Copy-Item "$out/versions.json" "$upd/versions.json"
+          Copy-Item "$licenses/*" "$upd/licenses/" -Force
+          Compress-Archive -Path $upd -DestinationPath "dist/Layer-Windows-x64-Update.zip" -Force
+
+          $manifest = [ordered]@{
+            version = $versions.layer
+            min_compatible_version = "0.4.0"
+            platform = "windows-x64"
+            packages = [ordered]@{
+              full = "Layer-Windows-x64.zip"
+              update = "Layer-Windows-x64-Update.zip"
+            }
+            hashes = [ordered]@{
+              full = (Get-FileHash "dist/Layer-Windows-x64.zip" -Algorithm SHA256).Hash.ToLower()
+              update = (Get-FileHash "dist/Layer-Windows-x64-Update.zip" -Algorithm SHA256).Hash.ToLower()
+            }
+          }
+          $manifest | ConvertTo-Json -Depth 4 | Set-Content -Path "dist/manifest.json" -Encoding UTF8
+          @(
+            "$($manifest.hashes.full)  Layer-Windows-x64.zip",
+            "$($manifest.hashes.update)  Layer-Windows-x64-Update.zip"
+          ) | Set-Content -Path "dist/SHA256SUMS" -Encoding UTF8
 
       - name: Test Layer using the tools in the final ZIP
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          Expand-Archive "dist/Layer-windows-x64.zip" -DestinationPath "verify"
+          Expand-Archive "dist/Layer-Windows-x64.zip" -DestinationPath "verify"
           $root = (Resolve-Path "verify/Layer-windows-x64").Path
           $bin = Join-Path $root "bin"
-          foreach ($file in "layer.exe", "bin/mpv.exe", "bin/vulkan-1.dll", "bin/ffmpeg.exe", "bin/ffprobe.exe", "bin/yt-dlp.exe", "bin/_internal", "bin/deno.exe") {
+          foreach ($file in "layer.exe", "bin/mpv.exe", "bin/vulkan-1.dll", "bin/ffmpeg.exe", "bin/ffprobe.exe", "bin/yt-dlp.exe", "bin/_internal", "bin/deno.exe", "versions.json", "LEEME.txt") {
             if (!(Test-Path (Join-Path $root $file))) { throw "Falta $file en el ZIP." }
           }
           $env:PATH = "$bin;$env:PATH"
@@ -171,14 +198,22 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Layer-windows-x64
-          path: dist/Layer-windows-x64.zip
+          name: Layer-Windows-x64
+          path: |
+            dist/Layer-Windows-x64.zip
+            dist/Layer-Windows-x64-Update.zip
+            dist/manifest.json
+            dist/SHA256SUMS
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Layer-windows-x64.zip
+          files: |
+            dist/Layer-Windows-x64.zip
+            dist/Layer-Windows-x64-Update.zip
+            dist/manifest.json
+            dist/SHA256SUMS
           generate_release_notes: true
           body: |
             ## Descargas de Layer

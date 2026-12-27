@@ -540,6 +540,19 @@ fn layer_lock_path() -> PathBuf {
     }
 }
 
+fn acquire_instance_lock(path: &Path) -> std::io::Result<Option<fs::File>> {
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    match lock.try_lock() {
+        Ok(()) => Ok(Some(lock)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
 // ---------- memoria: volumen, canción y minuto donde ibas ----------
 fn state_path() -> PathBuf {
     conf_dir().join("layer-estado.json")
@@ -1000,6 +1013,8 @@ enum VideoEvent {
 //  PLAYER
 // =====================================================
 struct Player {
+    instance_lock: Option<fs::File>,
+    restart: Option<Command>,
     aur: aur::State,
     online: online::Online,
     downloader: Downloader,
@@ -1170,6 +1185,8 @@ impl Player {
         let (lyrics_tx, lyrics_rx) = mpsc::channel();
         let (video_events_tx, video_events_rx) = mpsc::channel();
         let mut me = Self {
+            instance_lock: None,
+            restart: None,
             aur: aur::State::load(),
             online,
             downloader: Downloader::new(),
@@ -1646,10 +1663,21 @@ impl Player {
 impl eframe::App for Player {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_state(None);
+        self.mixer.save();
+        self.mixer.preload.cancel_active();
         if let Some(mut child) = self.video_download.take() {
             let _ = child.kill();
+            let _ = child.wait();
         }
         self.video.stop();
+        self.mixer.engine.shutdown();
+        // El nuevo proceso ya puede tomar el candado y abrir su propio motor.
+        drop(self.instance_lock.take());
+        if let Some(mut command) = self.restart.take() {
+            if let Err(error) = command.spawn() {
+                log_line(&format!("No se pudo iniciar la actualización: {error}"));
+            }
+        }
     }
 
     fn update(&mut self, ctx: &egui::Context, _f: &mut eframe::Frame) {
@@ -2068,15 +2096,14 @@ fn run() -> eframe::Result<()> {
         );
     }
     // No abrir otro motor ni escribir sobre la cola de una sesión existente.
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(layer_lock_path())
-        .ok();
-    if lock.as_ref().is_some_and(|f| f.try_lock().is_err())
-        || playback::IpcStream::connect(&mpv_socket()).is_ok()
-    {
+    let lock = match acquire_instance_lock(&layer_lock_path()) {
+        Ok(lock) => lock,
+        Err(error) => {
+            log_line(&format!("No se pudo abrir el candado de Layer: {error}"));
+            return Ok(());
+        }
+    };
+    if lock.is_none() {
         log_line("Layer ya está abierto.");
         if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
             let _ = Command::new("hyprctl")
@@ -2097,10 +2124,11 @@ fn run() -> eframe::Result<()> {
     eframe::run_native(
         "layer",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             theme(&cc.egui_ctx);
             configure_fonts(&cc.egui_ctx);
             let mut player = Player::new();
+            player.instance_lock = lock;
             match std::env::var("LAYER_VIEW").ok().as_deref() {
                 Some("en-linea") if !player.aur.offline => player.view = View::EnLinea,
                 Some(v) if v.starts_with("en-linea:") && !player.aur.offline => {

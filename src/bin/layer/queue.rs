@@ -127,6 +127,9 @@ impl Queue {
         }
         self.tracks.insert(idx, item);
         self.ids.insert(idx, id);
+        // select(idx) consume la prioridad de esta inserción, no la de la
+        // primera canción pendiente en «A continuación».
+        self.priority += 1;
         idx
     }
     pub fn remove_at(&mut self, i: usize) {
@@ -303,6 +306,27 @@ mod tests {
             ["A", "X", "Y", "B", "C", "D"]
         );
     }
+    #[test]
+    fn insert_now_preserves_pending_priority_fifo() {
+        for shuffle in [false, true] {
+            let mut q = Queue::default();
+            q.set_tracks(vec![item("A"), item("B"), item("C")]);
+            q.select(0);
+            q.enqueue(item("X"), true);
+            q.randomize(shuffle);
+            let now = q.insert_now(item("M"));
+            q.select(now);
+            assert_eq!(q.priority, 1);
+            q.enqueue(item("Y"), true);
+            q.randomize(false);
+            assert_eq!(
+                q.tracks.iter().map(Item::key).collect::<Vec<_>>(),
+                ["A", "M", "X", "Y", "B", "C"]
+            );
+            assert_eq!(q.priority, 2);
+        }
+    }
+
     #[test]
     fn insert_now_preserves_queue_and_shuffle_order() {
         let mut q = Queue::default();
