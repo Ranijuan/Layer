@@ -764,7 +764,7 @@ mod tests {
             if should_succeed {
                 assert_eq!(
                     sha256_file(&exe).unwrap(),
-                    sha256_file(system.join("hostname.exe")).unwrap()
+                    sha256_file(&system.join("hostname.exe")).unwrap()
                 );
                 assert_eq!(fs::read(&marker).unwrap(), b"nuevo");
                 assert!(
@@ -774,7 +774,7 @@ mod tests {
             } else {
                 assert_eq!(
                     sha256_file(&exe).unwrap(),
-                    sha256_file(system.join("whoami.exe")).unwrap()
+                    sha256_file(&system.join("whoami.exe")).unwrap()
                 );
                 assert_eq!(fs::read(&marker).unwrap(), b"anterior");
                 assert!(log.contains("Actualización fallida:"), "{log}");
