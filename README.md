@@ -2,21 +2,47 @@
 
 Layer reproduce música local y en línea. La interfaz usa Rust y egui. MPV reproduce el audio, LRCLIB aporta las letras y yt-dlp permite buscar música en YouTube y guardarla cuando lo solicitas.
 
+## Novedades en 0.5.0
+
+- **Reproducir ahora:** la canción actual sigue sonando mientras se prepara la elegida.
+- **Precarga** de la siguiente canción en línea.
+- **Actualizador integrado** (experimental), con verificación SHA-256.
+- **Guardar** rechaza MP3 vacíos o dañados y conserva el archivo anterior.
+- Arreglos al cerrar MPV, al abrir Layer y en el orden de «A continuación».
+
+Lista completa en el [Changelog](CHANGELOG.md).
+
 ## Descargas e instalación
 
-Elige tu sistema operativo:
-
-| Plataforma | Descarga / Instalación | Estado |
+| Plataforma | Descarga | Notas |
 | --- | --- | --- |
-| **Arch Linux (x86_64)** | [Descargar `Layer-0.3.0-linux-x86_64.tar.xz`](https://github.com/Ranijuan/Layer/releases/download/v0.3.0/Layer-0.3.0-linux-x86_64.tar.xz) · [Ver release v0.3.0](https://github.com/Ranijuan/Layer/releases/tag/v0.3.0) | Portable (sin dependencias) |
-| **Windows 10 / 11 (x64)** | [Descargar `Layer-windows-x64.zip`](https://github.com/Ranijuan/Layer/releases/latest/download/Layer-windows-x64.zip) · [Ver release v0.3.1](https://github.com/Ranijuan/Layer/releases/tag/v0.3.1) | Portable experimental (sin dependencias) |
+| **Arch Linux (x86_64)** | [`Layer-Linux-x86_64.tar.gz`](https://github.com/Ranijuan/Layer/releases/download/v0.5.0/Layer-Linux-x86_64.tar.gz) | Requiere `mpv`, `ffmpeg`, `yt-dlp` y `curl` |
+| **Windows 10 / 11 (x64)** | [`Layer-Windows-x64.zip`](https://github.com/Ranijuan/Layer/releases/download/v0.5.0/Layer-Windows-x64.zip) | Portable, experimental |
 
-### Arch Linux (Portable, recomendado)
+### Arch Linux: instalar como paquete (recomendado)
 
-1. Descarga [`Layer-0.3.0-linux-x86_64.tar.xz`](https://github.com/Ranijuan/Layer/releases/download/v0.3.0/Layer-0.3.0-linux-x86_64.tar.xz) y extrae la carpeta completa.
-2. Abre la carpeta `Layer` y haz doble clic en **`Layer`** (conserva la carpeta `recursos/` junto al ejecutable).
+```sh
+sudo pacman -S --needed base-devel git
+git clone https://github.com/Ranijuan/Layer
+cd Layer/packaging/aur
+makepkg -si
+```
 
-Incluye MPV, FFmpeg, FFprobe, curl, yt-dlp y Deno: no necesitas compilar ni instalar programas previos (solo un escritorio Linux x86_64 con glibc ≥ 2.35, OpenGL/EGL y audio).
+Compila Layer e instala las dependencias. Para quitarlo: `sudo pacman -R layer`.
+
+Layer todavía no está en AUR ni en los repositorios de Arch, así que `yay -S layer` y `pacman -S layer` no lo instalan.
+
+### Arch Linux: binario 0.5.0
+
+```sh
+sudo pacman -S --needed mpv ffmpeg yt-dlp curl
+tar -xzf Layer-Linux-x86_64.tar.gz
+./Layer-Linux-x86_64/layer
+```
+
+### Arch Linux: portable antiguo sin dependencias
+
+[`Layer-0.3.0-linux-x86_64.tar.xz`](https://github.com/Ranijuan/Layer/releases/download/v0.3.0/Layer-0.3.0-linux-x86_64.tar.xz) incluye todas las herramientas, pero no trae las novedades. Extrae la carpeta `Layer` y abre `Layer`.
 
 <details>
 <summary>Compilar desde código fuente en Arch Linux (<code>./install.sh</code>)</summary>
@@ -37,7 +63,7 @@ La biblioteca predeterminada es `~/Music/Layer`; se puede seleccionar otra con `
 
 ### Windows 10 / 11 (Portable)
 
-1. Ve a [Releases](https://github.com/Ranijuan/Layer/releases/latest) y descarga **`Layer-windows-x64.zip`**.
+1. Ve a la [release v0.5.0](https://github.com/Ranijuan/Layer/releases/tag/v0.5.0) y descarga **`Layer-Windows-x64.zip`**.
 2. Descomprime toda la carpeta.
 3. Haz doble clic en **`layer.exe`**.
 
@@ -100,7 +126,7 @@ Las pruebas especializadas son locales por defecto. Para validar también los vi
 ## Precarga y actualizaciones
 
 - **Precarga en línea:** Desde **Cola**, el botón **Precarga** permite alternar entre *Desactivado*, *Ligero*, *Inteligente* (predeterminado) y *Completo*. Prepara la siguiente canción en línea en segundo plano en una caché temporal independiente de tu biblioteca.
-- **Actualizaciones integradas:** El botón de versión en la barra inferior abre **Actualizaciones de Layer**, que consulta GitHub Releases, exige y verifica sumas SHA-256, conserva tus datos y cola, y respeta instalaciones administradas por gestores de paquetes (`pacman` / rutas de sistema). La comprobación automática está desactivada por defecto.
+- **Actualizaciones integradas (experimental):** El botón de versión en la barra inferior abre **Actualizaciones de Layer**, que consulta GitHub Releases, exige y verifica sumas SHA-256, conserva tus datos y cola, y respeta instalaciones administradas por gestores de paquetes (`pacman` / rutas de sistema). La comprobación automática está desactivada por defecto.
 
 ## Documentación técnica
 

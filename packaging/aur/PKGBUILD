@@ -1,0 +1,44 @@
+# Maintainer: Ranijuan <https://github.com/Ranijuan>
+pkgname=layer
+pkgver=0.5.0
+pkgrel=1
+pkgdesc='Reproductor de música local y en línea'
+arch=('x86_64')
+url='https://github.com/Ranijuan/Layer'
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'mpv' 'ffmpeg' 'yt-dlp' 'curl' 'xdg-utils'
+         'libglvnd' 'libxkbcommon' 'libxkbcommon-x11' 'wayland'
+         'libx11' 'libxcursor' 'libxi' 'libxrandr')
+makedepends=('cargo')
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('61f38c3db610bda971027790fcc267a6e8b2c12cb57cfae314f39cebfe857dbb')
+
+prepare() {
+  cd "Layer-$pkgver"
+  cargo fetch --locked
+}
+
+build() {
+  cd "Layer-$pkgver"
+  CARGO_TARGET_DIR=target cargo build --frozen --release --bin layer
+}
+
+package() {
+  cd "Layer-$pkgver"
+  install -Dm755 target/release/layer "$pkgdir/usr/bin/layer"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 assets/fonts/LICENSE.txt "$pkgdir/usr/share/licenses/$pkgname/FONT-LICENSE.txt"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/layer.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Layer
+GenericName=Reproductor de música
+Exec=layer
+Icon=multimedia-audio-player
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=layer
+DESKTOP
+}
