@@ -2,23 +2,26 @@
 
 Actualizado: 2026-12-27
 
-## Publicación
+## Publicación y GitHub
 
 - Release: https://github.com/Ranijuan/Layer/releases/tag/v0.5.1
 - Tag `v0.5.1` apunta a `6d4514c`.
-- Linux y Windows publicaron el paquete completo, incremental y checksums. Workflows de release: Linux `52173089521`, Windows `52173089524`; ambos terminaron en verde.
-- PR #4 actualizó el PKGBUILD a `0.5.1`, con SHA-256 del código fuente `5ccaebbad0e767f74b4bb06025373ff23a4826cf6fdc9daeb2af1869157db836`. `makepkg --printsrcinfo` pasó. PR integrado como `5898186`.
-- CI del PR #4 pasó en Linux y Windows: `52174729356`, `52174734820`.
+- Main quedó en `72e5267` después de PR #4 (PKGBUILD), PR #5 (registro oculto) y PR #6 (estado final y `.SRCINFO`).
+- Los workflows de release Linux/Windows y los CI de PR #4, #5 y #6 pasaron.
+- Se publicaron paquetes completos e incrementales de Linux y Windows con checksums.
 
-## Verificación Windows 10
+## Prueba completa en Windows 10
 
-- Se descargó el ZIP oficial 0.5.0 y su SHA-256 coincidió con el digest publicado. Layer 0.5.0 abrió.
-- La interfaz detectó 0.5.1 y ofreció el paquete incremental. Se inició la descarga, pero QEMU fue terminado por el OOM killer del anfitrión antes de verificar el resultado. El registro del kernel muestra 6.1 GB RSS para QEMU y errores de escritura de zram.
-- Tras bajar temporalmente la memoria de la VM a 4 GB, Windows volvió a arrancar. La interacción posterior fue inestable y no se confirmó la aplicación del update. La memoria persistente quedó restaurada a 8 GB; la VM quedó encendida sobre el disco diferencial de prueba.
+- El ZIP oficial 0.5.0 descargado coincidió con el SHA-256 publicado.
+- Layer 0.5.0 abrió y detectó 0.5.1 como actualización incremental.
+- La descarga se verificó; al elegir reiniciar y aplicar, Layer volvió a abrir en `v0.5.1`.
+- `layer-log.txt` registró `Layer 0.5.1 iniciando`; PowerShell confirmó `layer` activo.
+- Una ejecución anterior cayó porque el anfitrión agotó memoria y mató QEMU. Al reiniciar la VM aislada con 4 GB, la actualización completa pasó. La memoria configurada se restauró a 8 GB y la VM quedó encendida.
 
-## Límites
+## Archivos y límites
 
-- No declarar validada la actualización completa 0.5.0 → 0.5.1 en Windows 10.
-- Windows 11 y Windows físico no se probaron.
-- CI Windows y empaquetado sí pasaron; no sustituyen la prueba manual completa.
-- Se conservaron los archivos locales sin seguimiento y no se incluyeron copias `.bak`.
+- Informe detallado: `docs/RELEASE-0.5.1-STATUS.md`.
+- `.SRCINFO` de `packaging/aur/` se generó desde el PKGBUILD y quedó en GitHub.
+- AUR pausado por Juanes; Layer no está publicado allí.
+- Windows 11 no se probó.
+- Paquetes/capturas viejos y planes internos se movieron a `~/.config/_papelera/Layer-0.5.0-generados-20261227` sin borrarlos. Archivos locales de otros proyectos se conservaron fuera de GitHub.
