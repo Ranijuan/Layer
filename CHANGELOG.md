@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.5.1] — en preparación
+## [0.5.1]
 
 ### Corregido
 - Las listas se escriben atómicamente y muestran errores sin reemplazar el contenido anterior.
@@ -8,8 +8,6 @@
 - La aplicación de actualizaciones Windows valida rutas del ZIP y restaura archivos previos si una copia falla.
 - Los paquetes Windows fijan y verifican las descargas de FFmpeg y mpv, e incluyen sus licencias y fuentes.
 
-### Pruebas
-- Pendiente validar el actualizador completo en Windows 10 y ejecutar CI.
 
 ## [0.5.0]
 

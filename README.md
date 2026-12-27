@@ -2,7 +2,7 @@
 
 Layer reproduce música local y en línea. La interfaz usa Rust y egui. MPV reproduce el audio, LRCLIB aporta las letras y yt-dlp permite buscar música en YouTube y guardarla cuando lo solicitas.
 
-## Novedades en 0.5.0
+## Novedades en 0.5.1
 
 - **Reproducir ahora:** la canción actual sigue sonando mientras se prepara la elegida.
 - **Precarga** de la siguiente canción en línea.
@@ -16,8 +16,8 @@ Lista completa en el [Changelog](CHANGELOG.md).
 
 | Plataforma | Descarga | Notas |
 | --- | --- | --- |
-| **Arch Linux (x86_64)** | [`Layer-Linux-x86_64.tar.gz`](https://github.com/Ranijuan/Layer/releases/download/v0.5.0/Layer-Linux-x86_64.tar.gz) | Requiere `mpv`, `ffmpeg`, `yt-dlp` y `curl` |
-| **Windows 10 / 11 (x64)** | [`Layer-Windows-x64.zip`](https://github.com/Ranijuan/Layer/releases/download/v0.5.0/Layer-Windows-x64.zip) | Portable, experimental |
+| **Arch Linux (x86_64)** | [`Layer-Linux-x86_64.tar.gz`](https://github.com/Ranijuan/Layer/releases/download/v0.5.1/Layer-Linux-x86_64.tar.gz) | Requiere `mpv`, `ffmpeg`, `yt-dlp` y `curl` |
+| **Windows 10 / 11 (x64)** | [`Layer-Windows-x64.zip`](https://github.com/Ranijuan/Layer/releases/download/v0.5.1/Layer-Windows-x64.zip) | Portable, experimental |
 
 ### Arch Linux: instalar como paquete (recomendado)
 
@@ -32,7 +32,7 @@ Compila Layer e instala las dependencias. Para quitarlo: `sudo pacman -R layer`.
 
 Layer todavía no está en AUR ni en los repositorios de Arch, así que `yay -S layer` y `pacman -S layer` no lo instalan.
 
-### Arch Linux: binario 0.5.0
+### Arch Linux: binario 0.5.1
 
 ```sh
 sudo pacman -S --needed mpv ffmpeg yt-dlp curl
@@ -63,7 +63,7 @@ La biblioteca predeterminada es `~/Music/Layer`; se puede seleccionar otra con `
 
 ### Windows 10 / 11 (Portable)
 
-1. Ve a la [release v0.5.0](https://github.com/Ranijuan/Layer/releases/tag/v0.5.0) y descarga **`Layer-Windows-x64.zip`**.
+1. Ve a la [release v0.5.1](https://github.com/Ranijuan/Layer/releases/tag/v0.5.1) y descarga **`Layer-Windows-x64.zip`**.
 2. Descomprime toda la carpeta.
 3. Haz doble clic en **`layer.exe`**.
 
