@@ -76,26 +76,22 @@ pub fn installed_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// Compara versiones semánticas simples (`0.5.0` > `0.4.0`). Rechaza pre-lanzamientos (`-`).
-pub fn semver_gt(candidate: &str, current: &str) -> bool {
-    let clean = |s: &str| -> Option<(u64, u64, u64)> {
-        let s = s.trim().trim_start_matches('v');
-        if s.contains('-') {
+fn stable_version(s: &str) -> Option<(u64, u64, u64)> {
+    fn component(part: &str) -> Option<u64> {
+        if !part.bytes().all(|b| b.is_ascii_digit()) || (part.len() > 1 && part.starts_with('0')) {
             return None;
         }
-        let mut parts = s.split('.');
-        let maj = parts.next()?.parse().ok()?;
-        let min = parts.next()?.parse().ok()?;
-        let pat = parts.next()?.parse().ok()?;
-        if parts.next().is_some() {
-            return None;
-        }
-        Some((maj, min, pat))
-    };
-    match (clean(candidate), clean(current)) {
-        (Some(a), Some(b)) => a > b,
-        _ => false,
+        part.parse().ok()
     }
+    let mut parts = s.strip_prefix('v').unwrap_or(s).split('.');
+    let version = (component(parts.next()?)?, component(parts.next()?)?, component(parts.next()?)?);
+    parts.next().is_none().then_some(version)
+}
+
+pub fn semver_gt(candidate: &str, current: &str) -> bool {
+    stable_version(candidate)
+        .zip(stable_version(current))
+        .is_some_and(|(a, b)| a > b)
 }
 
 /// Protege frente a Zip-Slip y rutas absolutas o peligrosas.
@@ -211,9 +207,10 @@ fn select_asset(assets: &[Value], current_ver: &str, min_compat: Option<&str>) -
     } else {
         ("Layer-Linux-x86_64-Update.tar.gz", "Layer-Linux-x86_64.tar.gz")
     };
-    let can_incremental = min_compat.is_some_and(|min| {
-        !semver_gt(min, current_ver)
-    });
+    let can_incremental = min_compat
+        .and_then(stable_version)
+        .zip(stable_version(current_ver))
+        .is_some_and(|(min, current)| min <= current);
     if can_incremental {
         if let Some(a) = assets.iter().find(|a| a["name"].as_str() == Some(update_name)) {
             if let Some(url) = a["browser_download_url"].as_str() {
@@ -223,7 +220,8 @@ fn select_asset(assets: &[Value], current_ver: &str, min_compat: Option<&str>) -
             }
         }
     }
-    for candidate in [full_name, "Layer-windows-x64.zip"] {
+    let legacy = cfg!(windows).then_some("Layer-windows-x64.zip");
+    for candidate in std::iter::once(full_name).chain(legacy) {
         if let Some(a) = assets.iter().find(|a| a["name"].as_str() == Some(candidate)) {
             if let Some(url) = a["browser_download_url"].as_str() {
                 if is_trusted_download_url(url) {
@@ -236,18 +234,54 @@ fn select_asset(assets: &[Value], current_ver: &str, min_compat: Option<&str>) -
 }
 
 fn parse_sha256_for_asset(sums_text: &str, asset_name: &str) -> Option<String> {
-    for line in sums_text.lines() {
+    let mut found = None;
+    for line in sums_text.trim_start_matches('\u{feff}').lines().filter(|s| !s.trim().is_empty()) {
         let mut parts = line.split_whitespace();
         let hash = parts.next()?;
         let name = parts.next()?;
-        if name.trim_start_matches('*') == asset_name
-            && hash.len() == 64
-            && hash.bytes().all(|b| b.is_ascii_hexdigit())
-        {
-            return Some(hash.to_ascii_lowercase());
+        if name.strip_prefix('*').unwrap_or(name) != asset_name {
+            continue;
         }
+        if found.is_some() || parts.next().is_some() || hash.len() != 64
+            || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        found = Some(hash.to_ascii_lowercase());
     }
-    None
+    found
+}
+
+#[cfg(any(windows, test))]
+fn windows_update_script(exe: &Path, archive: &Path, pid: u32) -> String {
+    // Windows PowerShell 5.1 necesita el BOM para reconocer UTF-8.
+    let literal = |path: &Path| path.to_string_lossy().replace('\'', "''");
+    let exe = literal(exe);
+    let archive = literal(archive);
+    let bom = '\u{feff}';
+    format!(
+        r#"{bom}$ErrorActionPreference = 'Stop'
+$exe = '{exe}'
+$zip = '{archive}'
+$old = Get-Process -Id {pid} -ErrorAction SilentlyContinue
+if ($old -and !$old.WaitForExit(15000)) {{ throw 'Layer sigue abierto.' }}
+$appDir = [IO.Path]::GetDirectoryName($exe)
+$stage = [IO.Path]::Combine([IO.Path]::GetTempPath(), [guid]::NewGuid().ToString('N'))
+Expand-Archive -LiteralPath $zip -DestinationPath $stage
+$src = Get-ChildItem -LiteralPath $stage -Directory | Select-Object -First 1
+$from = if ($src -and (Test-Path -LiteralPath (Join-Path $src.FullName 'layer.exe'))) {{ $src.FullName }} else {{ $stage }}
+if (!(Test-Path -LiteralPath (Join-Path $from 'layer.exe') -PathType Leaf)) {{ throw 'Falta layer.exe.' }}
+Copy-Item -LiteralPath $exe -Destination ($exe + '.bak') -Force
+Get-ChildItem -LiteralPath $from -Force | ForEach-Object {{
+    Copy-Item -LiteralPath $_.FullName -Destination $appDir -Recurse -Force
+}}
+# PowerShell 5.1 puede interpretar los corchetes de la ruta como comodines.
+$start = [Diagnostics.ProcessStartInfo]::new($exe)
+$start.WorkingDirectory = $appDir
+$start.UseShellExecute = $false
+$null = [Diagnostics.Process]::Start($start)
+"#
+    )
 }
 
 impl Updater {
@@ -299,7 +333,7 @@ impl Updater {
         }
     }
 
-    pub fn apply_and_restart(&mut self) -> Result<(), String> {
+    fn prepare_restart(&mut self) -> Result<Command, String> {
         let Some(staged) = self.staged.take() else {
             return Err("No hay actualización preparada.".into());
         };
@@ -309,40 +343,17 @@ impl Updater {
         }
         #[cfg(windows)]
         {
-            let app_dir = exe.parent().ok_or("Directorio inválido")?;
+            use std::os::windows::process::CommandExt;
             let script = std::env::temp_dir().join(format!("layer-update-{}.ps1", std::process::id()));
-            let extract_dir = std::env::temp_dir().join(format!("layer-stage-{}", std::process::id()));
-            let ps = format!(
-                "$ErrorActionPreference='Stop'\n\
-                 $pidToWait={}\n\
-                 Wait-Process -Id $pidToWait -Timeout 15 -ErrorAction SilentlyContinue\n\
-                 if (Test-Path '{}') {{ Remove-Item -Recurse -Force '{}' }}\n\
-                 Expand-Archive -Path '{}' -DestinationPath '{}' -Force\n\
-                 $src = Get-ChildItem -Path '{}' -Directory | Select-Object -First 1\n\
-                 $from = if ($src -and (Test-Path (Join-Path $src.FullName 'layer.exe'))) {{ $src.FullName }} else {{ '{}' }}\n\
-                 Copy-Item -Path '{}' -Destination '{}.bak' -Force\n\
-                 Copy-Item -Path (Join-Path $from '*') -Destination '{}' -Recurse -Force\n\
-                 Start-Process -FilePath '{}'\n",
-                std::process::id(),
-                extract_dir.display(),
-                extract_dir.display(),
-                staged.archive_path.display(),
-                extract_dir.display(),
-                extract_dir.display(),
-                extract_dir.display(),
-                exe.display(),
-                exe.display(),
-                app_dir.display(),
-                exe.display()
-            );
+            let ps = windows_update_script(&exe, &staged.archive_path, std::process::id());
             fs::write(&script, ps).map_err(|e| e.to_string())?;
             let _ = staged.kind;
-            std::process::Command::new("powershell.exe")
-                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-                .arg(&script)
-                .spawn()
-                .map_err(|e| e.to_string())?;
-            std::process::exit(0);
+            let mut command = Command::new("powershell.exe");
+            command
+                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
+                .arg(&script);
+            Ok(command)
         }
         #[cfg(not(windows))]
         {
@@ -387,8 +398,7 @@ impl Updater {
             fs::copy(&candidate, &tmp_bin).map_err(|e| e.to_string())?;
             fs::rename(&tmp_bin, &exe).map_err(|e| e.to_string())?;
             let _ = staged.kind;
-            let _ = std::process::Command::new(&exe).spawn();
-            std::process::exit(0);
+            Ok(Command::new(exe))
         }
     }
 }
@@ -452,8 +462,12 @@ impl Player {
                             "Actualización v{ver} verificada y lista. Tus datos y cola se conservarán."
                         ));
                         if ui.button("Reiniciar y aplicar actualización").clicked() {
-                            if let Err(err) = self.updater.apply_and_restart() {
-                                self.updater.state = UpdateState::Error(err);
+                            match self.updater.prepare_restart() {
+                                Ok(command) => {
+                                    self.restart = Some(command);
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                }
+                                Err(err) => self.updater.state = UpdateState::Error(err),
                             }
                         }
                     }
@@ -583,6 +597,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn powershell_preserves_unicode_apostrophes_and_brackets() {
+        let exe = Path::new(r"C:\Música de O'Brien [prueba]\layer.exe");
+        let zip = Path::new(r"C:\O'Brien\Actualización [1].zip");
+        let script = windows_update_script(exe, zip, 42);
+        assert!(script.as_bytes().starts_with(&[0xef, 0xbb, 0xbf]));
+        assert!(script.contains(r"$exe = 'C:\Música de O''Brien [prueba]\layer.exe'"));
+        assert!(script.contains(r"$zip = 'C:\O''Brien\Actualización [1].zip'"));
+        assert!(script.contains("Expand-Archive -LiteralPath $zip"));
+        assert!(script.contains("Copy-Item -LiteralPath $exe"));
+        assert!(script.contains("[Diagnostics.ProcessStartInfo]::new($exe)"));
+        assert!(script.contains("$start.WorkingDirectory = $appDir"));
+        assert!(script.contains("$start.UseShellExecute = $false"));
+        assert!(script.contains("[Diagnostics.Process]::Start($start)"));
+    }
+
+    #[test]
     fn sha256_matches_nist_vectors() {
         assert_eq!(
             sha256_hex(b""),
@@ -627,5 +657,93 @@ mod tests {
         assert_eq!(parse_sha256_for_asset("abcd  Layer-Windows-x64.zip", name), None);
         assert_eq!(parse_sha256_for_asset(&format!("{}  other.zip", "a".repeat(64)), name), None);
         assert_eq!(parse_sha256_for_asset(&format!("{}  {name}", "a".repeat(64)), name), Some("a".repeat(64)));
+    }
+
+    #[test]
+    fn conflicting_or_duplicate_checksums_are_rejected() {
+        let name = "Layer-Windows-x64.zip";
+        let first = format!("{}  {name}", "a".repeat(64));
+        for second in ["b".repeat(64), "A".repeat(64), "bad".into()] {
+            let sums = format!("{first}\r\n{second} *{name}\r\n");
+            assert_eq!(parse_sha256_for_asset(&sums, name), None);
+        }
+        assert_eq!(parse_sha256_for_asset(&format!("{first} extra"), name), None);
+    }
+
+    #[test]
+    fn windows_checksums_match_each_zip_with_crlf_and_binary_marker() {
+        let full = "Layer-Windows-x64.zip";
+        let update = "Layer-Windows-x64-Update.zip";
+        let sums = format!("{}  {full}\r\n{} *{update}\r\n", "A".repeat(64), "B".repeat(64));
+        assert_eq!(parse_sha256_for_asset(&sums, full), Some("a".repeat(64)));
+        assert_eq!(parse_sha256_for_asset(&sums, update), Some("b".repeat(64)));
+        let invalid = format!("{}  {full}", "g".repeat(64));
+        assert_eq!(parse_sha256_for_asset(&invalid, full), None);
+    }
+
+    fn release_assets() -> [Value; 2] {
+        let names = if cfg!(windows) {
+            ["Layer-Windows-x64.zip", "Layer-Windows-x64-Update.zip"]
+        } else {
+            ["Layer-Linux-x86_64.tar.gz", "Layer-Linux-x86_64-Update.tar.gz"]
+        };
+        names.map(|name| {
+            serde_json::json!({
+                "name": name,
+                "browser_download_url": format!("https://github.com/Ranijuan/Layer/releases/download/v0.5.1/{name}")
+            })
+        })
+    }
+
+    fn assert_selected(assets: &[Value], min: Option<&str>, expected: &Value, kind: PackageKind) {
+        let (name, url, actual) = select_asset(assets, "0.5.0", min).unwrap();
+        assert_eq!(actual, kind);
+        assert_eq!(expected["name"], name);
+        assert_eq!(expected["browser_download_url"], url);
+    }
+
+    #[test]
+    fn legacy_windows_zip_is_only_for_windows() {
+        let name = "Layer-windows-x64.zip";
+        let assets = [serde_json::json!({
+            "name": name,
+            "browser_download_url": format!("https://github.com/Ranijuan/Layer/releases/download/v0.5.1/{name}")
+        })];
+        if cfg!(windows) {
+            assert_selected(&assets, None, &assets[0], PackageKind::Full);
+        } else {
+            assert!(select_asset(&assets, "0.5.0", None).is_none());
+        }
+    }
+
+    #[test]
+    fn incremental_requires_a_compatible_minimum_version() {
+        let assets = release_assets();
+        for min in [Some("0.4.0"), Some("0.5.0")] {
+            assert_selected(&assets, min, &assets[1], PackageKind::Update);
+        }
+        for min in [None, Some("0.5.1")] {
+            assert_selected(&assets, min, &assets[0], PackageKind::Full);
+            assert!(select_asset(&assets[1..], "0.5.0", min).is_none());
+        }
+    }
+
+    #[test]
+    fn missing_or_untrusted_incremental_falls_back_to_trusted_full_package() {
+        let mut assets = release_assets();
+        let min = Some("0.4.0");
+        assert_selected(&assets[..1], min, &assets[0], PackageKind::Full);
+        assets[1]["browser_download_url"] = "https://example.com/update.zip".into();
+        assert_selected(&assets, min, &assets[0], PackageKind::Full);
+        assert!(select_asset(&assets[1..], "0.5.0", min).is_none());
+    }
+
+    #[test]
+    fn invalid_minimum_version_requires_full_package() {
+        let assets = release_assets();
+        for min in ["invalid", "", "0.5", "0.5.0-rc1", "vv0.4.0", "0.04.0", "0.+4.0"] {
+            assert_selected(&assets, Some(min), &assets[0], PackageKind::Full);
+            assert!(select_asset(&assets[1..], "0.5.0", Some(min)).is_none());
+        }
     }
 }

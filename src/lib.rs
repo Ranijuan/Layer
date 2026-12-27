@@ -406,7 +406,7 @@ fn valid_duration(seconds: f64, expected: Option<f64>) -> bool {
         && expected.is_none_or(|reference| (reference - seconds).abs() <= 2.0)
 }
 
-fn downloaded_mp3(path: &Path, expected: Option<f64>) -> bool {
+pub fn downloaded_mp3(path: &Path, expected: Option<f64>) -> bool {
     if !path
         .extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("mp3"))
