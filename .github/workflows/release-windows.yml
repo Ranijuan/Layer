@@ -99,9 +99,21 @@ jobs:
           $mpvExe = Get-ChildItem -Path "$tmp/mpv" -Recurse -Filter "mpv.exe" | Select-Object -First 1
           Copy-Item $mpvExe.FullName "$bin/mpv.exe"
           $mpvLicenses = @(Get-ChildItem -Path "$tmp/mpv" -Recurse -File | Where-Object { $_.Name -match '^(LICENSE|COPYING)' })
-          if (!$mpvLicenses) { throw "El paquete de mpv no incluye sus licencias." }
-          foreach ($license in $mpvLicenses) {
-            Copy-Item $license.FullName (Join-Path $licenses ("mpv-" + $license.Name)) -Force
+          if ($mpvLicenses) {
+            foreach ($license in $mpvLicenses) {
+              Copy-Item $license.FullName (Join-Path $licenses ("mpv-" + $license.Name)) -Force
+            }
+          } else {
+            # El build binario de shinchiro no incluye los textos de licencia.
+            # Recuperarlos del mismo commit de mpv fijado en el nombre del build.
+            $mpvSourceCommit = "afd386480c27e8556e9fdef503a9ca82ab754d4f"
+            foreach ($name in @("Copyright", "LICENSE.GPL", "LICENSE.LGPL")) {
+              $licensePath = Join-Path $licenses ("mpv-" + $name)
+              Invoke-WebRequest -Uri "https://raw.githubusercontent.com/mpv-player/mpv/$mpvSourceCommit/$name" -OutFile $licensePath
+              if (!(Test-Path $licensePath) -or (Get-Item $licensePath).Length -eq 0) {
+                throw "No se pudo obtener la licencia mpv-$name del commit fijado."
+              }
+            }
           }
           @(
             "FFmpeg build: ffmpeg-n8.1.4-49-gaa9f7a5289-win64-gpl-8.1.zip",
@@ -111,7 +123,7 @@ jobs:
             "mpv build: mpv-x86_64-20261210-git-afd386480c.7z",
             "Archive: $mpvUrl",
             "SHA-256: $mpvSha256",
-            "mpv source: https://github.com/mpv-player/mpv/commit/afd386480c",
+            "mpv source: https://github.com/mpv-player/mpv/commit/afd386480c27e8556e9fdef503a9ca82ab754d4f",
             "mpv build source: https://github.com/shinchiro/mpv-winbuild-cmake/tree/20261210",
             "yt-dlp source and license: https://github.com/yt-dlp/yt-dlp"
           ) | Set-Content -Path "$licenses/THIRD-PARTY-SOURCES.txt" -Encoding UTF8
