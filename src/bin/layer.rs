@@ -771,15 +771,10 @@ fn accent_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
 type Groups = std::collections::BTreeMap<String, std::collections::BTreeMap<String, Vec<PathBuf>>>;
 
 #[derive(Clone, Default)]
-#[allow(dead_code)]
 struct AlbumInfo {
-    title: String,
-    artist: String,
     year: String,
     genre: String,
-    label: String,
     nb_tracks: u32,
-    duration: u32,
 }
 
 struct AlbumEntry {
@@ -982,13 +977,9 @@ fn read_album_info(artist: &str, album: &str) -> Option<AlbumInfo> {
         serde_json::from_str(&fs::read_to_string(album_info_path(artist, album)).ok()?).ok()?;
     let text = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
     Some(AlbumInfo {
-        title: text("title"),
-        artist: text("artist"),
         year: text("year"),
         genre: text("genre"),
-        label: text("label"),
         nb_tracks: v.get("nb_tracks").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
-        duration: v.get("duration").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
     })
 }
 
