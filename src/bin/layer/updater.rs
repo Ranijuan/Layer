@@ -49,7 +49,7 @@ struct StagedUpdate {
 
 pub struct Updater {
     pub open: bool,
-    pub auto_check: bool,
+    pub auto_started: bool,
     pub state: UpdateState,
     cancel: Option<Arc<AtomicBool>>,
     tx: mpsc::Sender<WorkerMsg>,
@@ -62,7 +62,7 @@ impl Default for Updater {
         let (tx, rx) = mpsc::channel();
         Self {
             open: false,
-            auto_check: false, // Inicialmente desactivada por requisito de seguridad.
+            auto_started: false,
             state: UpdateState::Idle,
             cancel: None,
             tx,
@@ -472,10 +472,16 @@ impl Player {
             .default_width(420.)
             .show(ctx, |ui| {
                 ui.label(format!("Versión instalada: v{}", installed_version()));
-                ui.checkbox(
-                    &mut self.updater.auto_check,
-                    "Comprobar actualizaciones automáticamente (solo aviso)",
-                );
+                // Desactivada por defecto. Solo consulta y avisa; nunca descarga sola.
+                if ui
+                    .checkbox(
+                        &mut self.aur.auto_update,
+                        "Comprobar actualizaciones al abrir Layer (solo aviso)",
+                    )
+                    .changed()
+                {
+                    self.aur.save();
+                }
                 ui.separator();
                 match self.updater.state.clone() {
                     UpdateState::Idle | UpdateState::UpToDate => {

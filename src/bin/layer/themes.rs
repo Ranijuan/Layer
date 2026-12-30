@@ -54,7 +54,7 @@ impl Palette {
         white: rgb(255, 255, 255),
         ink: rgb(17, 17, 17),
         body: rgb(102, 102, 96),
-        muted: rgb(126, 126, 120),
+        muted: rgb(108, 108, 102),
         border: rgb(236, 236, 230),
         soft: rgb(245, 245, 240),
         yellow: rgb(255, 233, 61),
@@ -104,6 +104,28 @@ impl Palette {
             dark,
         })
     }
+    /// Acento para textos y barras: en claro se oscurece hasta que se distinga del fondo.
+    pub fn accent_text(self) -> egui::Color32 {
+        self.accent_with_contrast(4.5)
+    }
+    pub fn accent_bar(self) -> egui::Color32 {
+        self.accent_with_contrast(3.0)
+    }
+    fn accent_with_contrast(self, min: f32) -> egui::Color32 {
+        let mut color = self.yellow;
+        if self.dark {
+            return color;
+        }
+        // Se mide contra la superficie clara más oscura donde se usa.
+        let base = luminance(self.border) + 0.05;
+        for _ in 0..40 {
+            if base / (luminance(color) + 0.05) >= min {
+                break;
+            }
+            color = color.lerp_to_gamma(rgb(0, 0, 0), 0.06);
+        }
+        color
+    }
     fn apply(self, ctx: &egui::Context) {
         // Sólo el hilo de la interfaz pinta; los trabajadores no leen esta paleta.
         COLORS.with(|p| p.set(self));
@@ -121,6 +143,8 @@ impl Palette {
         v.selection.stroke.color = self.on_accent;
         v.hyperlink_color = if self.dark { self.yellow } else { self.ink };
         v.window_stroke = egui::Stroke::new(1.0_f32, self.border);
+        v.window_rounding = egui::Rounding::same(18.0);
+        v.menu_rounding = egui::Rounding::same(12.0);
         for w in [
             &mut v.widgets.noninteractive,
             &mut v.widgets.inactive,
@@ -193,8 +217,9 @@ fn system_palette() -> Palette {
 pub(super) struct Manager {
     pub mode: Mode,
     pub accent: usize,
+    pub motion: bool,
     system: Palette,
-    applied: Option<Palette>,
+    applied: Option<(Palette, egui::Theme)>,
     rx: mpsc::Receiver<Palette>,
 }
 impl Manager {
@@ -209,6 +234,7 @@ impl Manager {
         Self {
             mode,
             accent: 0,
+            motion: true,
             system,
             applied: None,
             rx,
@@ -226,8 +252,17 @@ impl Manager {
         let mut p = match self.mode {
             Mode::Light => Palette::LIGHT,
             Mode::Dark => Palette::DARK,
+            // En Windows no hay esquema de escritorio que leer: manda el modo del sistema.
+            Mode::System if cfg!(windows) => match ctx.system_theme() {
+                Some(egui::Theme::Dark) => Palette::DARK,
+                _ => Palette::LIGHT,
+            },
             Mode::System => self.system,
         };
+        // El selector de colores muestra el amarillo de la paleta en uso.
+        if cfg!(windows) && self.mode == Mode::System {
+            self.system = p;
+        }
         if let Some(color) = accent_color(self.accent) {
             p.yellow = color;
             // White or black always provides at least 4.5:1 on a solid color.
@@ -237,14 +272,17 @@ impl Manager {
                 rgb(255, 255, 255)
             };
         }
-        if self.applied != Some(p) {
+        // egui guarda un estilo por tema: si el sistema cambia, hay que volver a aplicarlo.
+        let current = Some((p, ctx.theme()));
+        if self.applied != current {
             p.apply(ctx);
-            self.applied = Some(p);
+            self.applied = current;
         }
     }
     pub fn selector(&mut self, ui: &mut egui::Ui) -> bool {
         let old = self.mode;
         let old_accent = self.accent;
+        let old_motion = self.motion;
         let menu = ui.menu_button(
             egui::RichText::new("      Apariencia      ").size(14.),
             |ui| {
@@ -273,9 +311,12 @@ impl Manager {
                         ui.selectable_value(&mut self.accent, index, *name);
                     });
                 }
+                ui.separator();
+                ui.checkbox(&mut self.motion, "Animaciones");
             },
         );
         let rect = menu.response.rect;
+        super::tour::mark(ui.ctx(), "appearance", rect);
         ui.painter().circle_filled(
             rect.left_center() + egui::vec2(19., 0.),
             6.,
@@ -290,7 +331,7 @@ impl Manager {
             ],
             egui::Stroke::new(1.6_f32, colors().body),
         ));
-        old != self.mode || old_accent != self.accent
+        old != self.mode || old_accent != self.accent || old_motion != self.motion
     }
 }
 
@@ -342,6 +383,18 @@ mod tests {
                 style.visuals.selection.stroke.color
             );
         }
+    }
+
+    #[test]
+    fn light_accent_is_visible_in_text_and_bars() {
+        let mut p = Palette::LIGHT;
+        for index in 0..ACCENTS.len() {
+            p.yellow = accent_color(index).unwrap_or(Palette::LIGHT.yellow);
+            let ratio = |c| (luminance(p.border) + 0.05) / (luminance(c) + 0.05);
+            assert!(ratio(p.accent_text()) >= 4.5, "texto {index}");
+            assert!(ratio(p.accent_bar()) >= 3.0, "barra {index}");
+        }
+        assert_eq!(Palette::DARK.accent_text(), Palette::DARK.yellow);
     }
 
     #[test]

@@ -86,11 +86,13 @@ fn video_size(available: egui::Vec2) -> egui::Vec2 {
 pub(super) struct State {
     pub favorites: HashSet<String>,
     followed: HashSet<String>,
-    library_filter: usize,
+    pub library_filter: usize,
     recent_order: bool,
     album_list: bool,
     pub offline: bool,
     pub searched_online: bool,
+    pub auto_update: bool,
+    pub tutorial_seen: bool,
     pub theme: themes::Manager,
     pub video_tracks: HashSet<String>,
     pub audio_only: HashSet<String>,
@@ -105,6 +107,13 @@ pub(super) struct State {
     recent: Vec<PathBuf>,
     scanned_at: Instant,
     pub entered: Instant,
+    /// Lo que se mostró en el último cuadro y desde cuándo, para animar los cambios.
+    shown: Option<(View, usize)>,
+    view_at: Instant,
+    rows_at: Instant,
+    /// La vista anterior no era el reproductor: entra la pantalla completa.
+    from_outside: bool,
+    row_order: usize,
     lyrics_layout: Option<LyricsLayout>,
 }
 
@@ -125,6 +134,7 @@ impl State {
         let mut theme = themes::Manager::new(themes::Mode::parse(
             saved["theme"].as_str().unwrap_or("system"),
         ));
+        theme.motion = saved["animations"].as_bool().unwrap_or(true);
         theme.accent = saved["accent"].as_u64().unwrap_or(0).min(5) as usize;
         Self {
             favorites: strings("favorites"),
@@ -134,6 +144,8 @@ impl State {
             album_list: false,
             offline: saved["offline"].as_bool().unwrap_or(false),
             searched_online: saved["searched_online"].as_bool().unwrap_or(false),
+            auto_update: saved["auto_update"].as_bool().unwrap_or(false),
+            tutorial_seen: saved["tutorial_seen"].as_bool().unwrap_or(false),
             theme,
             video_tracks: strings("video_tracks"),
             audio_only: strings("audio_only"),
@@ -148,8 +160,22 @@ impl State {
             recent: Vec::new(),
             scanned_at: Instant::now() - Duration::from_secs(30),
             entered: Instant::now(),
+            shown: None,
+            view_at: Instant::now(),
+            rows_at: Instant::now(),
+            from_outside: false,
+            row_order: 0,
             lyrics_layout: None,
         }
+    }
+
+    pub(super) fn next_row(&mut self) -> usize {
+        self.row_order += 1;
+        self.row_order - 1
+    }
+
+    pub(super) fn rows_elapsed(&self) -> f32 {
+        self.rows_at.elapsed().as_secs_f32()
     }
 
     pub(super) fn save(&self) {
@@ -158,8 +184,11 @@ impl State {
             "followed": self.followed,
             "offline": self.offline,
             "searched_online": self.searched_online,
+            "auto_update": self.auto_update,
+            "tutorial_seen": self.tutorial_seen,
             "theme": self.theme.mode.key(),
             "accent": self.theme.accent,
+            "animations": self.theme.motion,
             "video_tracks": self.video_tracks,
             "audio_only": self.audio_only,
             "video_replay_tracks": self.video_replay_tracks,
@@ -275,7 +304,7 @@ fn chip(ui: &mut egui::Ui, text: &str, selected: bool) -> bool {
     .clicked()
 }
 
-fn primary(ui: &mut egui::Ui, label: &str) -> bool {
+pub(super) fn primary(ui: &mut egui::Ui, label: &str) -> bool {
     ui.add(
         egui::Button::new(
             egui::RichText::new(label)
@@ -290,31 +319,33 @@ fn primary(ui: &mut egui::Ui, label: &str) -> bool {
     .clicked()
 }
 
+/// Portada de reserva: un color propio de cada canción y el símbolo de Layer.
 pub(super) fn placeholder(painter: &egui::Painter, rect: egui::Rect, key: &str) {
-    let pastels = [
-        egui::Color32::from_rgb(232, 237, 230),
-        egui::Color32::from_rgb(236, 231, 224),
-        egui::Color32::from_rgb(230, 234, 240),
-        egui::Color32::from_rgb(239, 232, 233),
-        egui::Color32::from_rgb(233, 230, 239),
-    ];
+    const HUES: [f32; 7] = [0.02, 0.09, 0.35, 0.48, 0.58, 0.72, 0.88];
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     key.hash(&mut hash);
-    let id = hash.finish() as usize % pastels.len();
-    painter.rect_filled(rect, 12.0, pastels[id]);
-    let clipped = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
-    clipped.circle_filled(
-        rect.center() + egui::vec2(rect.width() * 0.15, -rect.height() * 0.1),
-        rect.width() * 0.25,
-        pastels[id].lerp_to_gamma(colors().ink, 0.2),
-    );
-    clipped.rect_filled(
-        egui::Rect::from_min_max(
-            egui::pos2(rect.left(), rect.top() + rect.height() * 0.67),
-            rect.max,
-        ),
-        12.0,
-        pastels[id].lerp_to_gamma(colors().ink, 0.32),
+    let id = hash.finish() as usize;
+    let tone = |s, v| egui::Color32::from(egui::ecolor::Hsva::new(HUES[id % HUES.len()], s, v, 1.));
+    let p = colors();
+    // "Layer" es la portada general, sin una canción concreta.
+    let (back, cell, empty) = if key == "Layer" {
+        (p.soft, p.yellow, p.border.lerp_to_gamma(p.ink, 0.07))
+    } else if p.dark {
+        (tone(0.55, 0.055), tone(0.50, 0.42), tone(0.50, 0.095))
+    } else {
+        (tone(0.13, 0.94), tone(0.46, 0.66), tone(0.17, 0.87))
+    };
+    let side = rect.width().min(rect.height());
+    painter.rect_filled(rect, (side * 0.16).min(14.), back);
+    // Entre 4 y 8 cuadritos, para que dos canciones seguidas no se vean iguales.
+    let level = 4 + (id / HUES.len()) % 5;
+    super::logo::paint(
+        painter,
+        rect.center(),
+        side * 0.5,
+        level as f32,
+        cell,
+        empty,
     );
 }
 
@@ -353,6 +384,38 @@ impl Player {
         }
     }
 
+    /// Portada que aparece creciendo cuando cambia la canción (`key`).
+    pub(super) fn aur_live_cover(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        path: Option<&Path>,
+        key: &str,
+        place: &str,
+    ) {
+        let t = motion::since(ui.ctx(), egui::Id::new(("live-cover", place)), key, 0.38);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        child.multiply_opacity(0.15 + 0.85 * t);
+        let rect = motion::scale(rect, 0.86 + 0.14 * t);
+        self.aur_cover(&mut child, rect, path, "Layer");
+    }
+
+    /// Anota cuándo cambió la pantalla, sin importar qué botón la cambió.
+    fn note_view(&mut self) {
+        self.aur.row_order = 0;
+        let expanded = |view: &View| matches!(view, View::Letras | View::Reproductor);
+        let now = (self.view.clone(), self.aur.library_filter);
+        if self.aur.shown.as_ref() == Some(&now) {
+            return;
+        }
+        let before = self.aur.shown.replace(now);
+        self.aur.rows_at = Instant::now();
+        if before.as_ref().map(|b| &b.0) != Some(&self.view) {
+            self.aur.view_at = Instant::now();
+            self.aur.from_outside = !before.is_some_and(|b| expanded(&b.0));
+        }
+    }
+
     pub(super) fn aur_like(&mut self, ui: &mut egui::Ui, path: &Path) {
         let file = file_name(path);
         let active = self.aur.favorites.contains(&file);
@@ -366,6 +429,10 @@ impl Player {
             .stroke(egui::Stroke::NONE)
             .rounding(20.0),
         );
+        let t = motion::since(ui.ctx(), egui::Id::new(("like", path)), active, 0.45);
+        if active {
+            motion::burst(ui, reply.rect.center(), t, colors().pink);
+        }
         if reply
             .on_hover_text(if active {
                 "Quitar de Me gusta"
@@ -404,6 +471,7 @@ impl Player {
             self.aur.recent = dated.into_iter().map(|(_, path)| path).collect();
             self.aur.scanned_at = Instant::now();
         }
+        self.note_view();
         let expanded = matches!(self.view, View::Letras | View::Reproductor);
         let online = self.view == View::EnLinea;
         let panel = if online {
@@ -442,6 +510,15 @@ impl Player {
             .show(ctx, |ui| {
                 if !expanded {
                     self.top_bar(ui);
+                }
+                if !expanded || self.aur.from_outside {
+                    let elapsed = self.aur.view_at.elapsed().as_secs_f32();
+                    let t = motion::enter(ctx, elapsed, 0., 0.24);
+                    // Nunca arranca del todo vacía, para que no parpadee.
+                    ui.multiply_opacity(0.2 + 0.8 * t);
+                    if !expanded && t < 1. {
+                        ui.add_space(14. * (1. - t));
+                    }
                 }
                 match self.view.clone() {
                     View::Musica => self.aur_home(ui, current.as_deref(), &now, playing),
@@ -519,11 +596,13 @@ impl Player {
                 area.left_center() + egui::vec2(29., 0.),
                 egui::vec2(58., 58.),
             );
-            self.aur_cover(ui, cover, current, "Layer");
             let mut details = self.aur_track_details(current, now);
             if self.view == View::EnLinea && self.online.stream.is_none() && current.is_none() {
                 details.title = "Elige una canción".into();
             }
+            self.aur_live_cover(ui, cover, current, &details.title, "bar");
+            let bar_title = egui::Id::new("bar-title");
+            let t = motion::since(ui.ctx(), bar_title, &details.title, 0.32);
             let label = egui::Rect::from_min_max(
                 egui::pos2(cover.right() + 14., area.center().y - 21.),
                 egui::pos2(controls.left() - 14., area.center().y + 21.),
@@ -540,7 +619,9 @@ impl Player {
             {
                 self.open_player();
             }
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(label));
+            let entering = label.translate(egui::vec2(14. * (1. - t), 0.));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(entering));
+            child.multiply_opacity(t);
             child.spacing_mut().item_spacing.y = 4.;
             child.add(
                 egui::Label::new(egui::RichText::new(details.title).font(semibold(15.))).truncate(),
@@ -572,10 +653,14 @@ impl Player {
                 );
             }
         }
+        super::tour::mark(ui.ctx(), "controls", controls);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(controls));
         child.spacing_mut().item_spacing.y = 8.;
         child.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-            ui.horizontal(|ui| {
+            // La fila mide lo que el botón más alto, así todos quedan centrados.
+            let row = egui::vec2(controls.width(), 44.);
+            let middle = egui::Layout::left_to_right(egui::Align::Center);
+            ui.allocate_ui_with_layout(row, middle, |ui| {
                 ui.add_space(((controls.width() - 220.) / 2.).max(0.));
                 if round_button(ui, Icon::Shuffle, 32., false, self.shuffle, "Aleatorio").clicked()
                 {
@@ -621,6 +706,7 @@ impl Player {
                 egui::pos2(area.right() - side_width, start.y + 5.),
                 egui::vec2(side_width, 70.),
             );
+            super::tour::mark(ui.ctx(), "extras", right);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(right));
             child.spacing_mut().item_spacing.y = 3.0;
             child.spacing_mut().button_padding = egui::vec2(8.0, 5.0);
@@ -757,12 +843,10 @@ impl Player {
                 }
             },
         );
+        let top = ui.cursor().min;
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.gfilter)
-                    .hint_text("Buscar en tu biblioteca")
-                    .desired_width((ui.available_width() - 240.0).max(120.0)),
-            );
+            let width = (ui.available_width() - 232.).max(120.);
+            navigation::search_box(ui, &mut self.gfilter, "Buscar en tu biblioteca", width);
             if chip(ui, "Recientes", self.aur.recent_order) {
                 self.aur.recent_order = true;
             }
@@ -770,53 +854,32 @@ impl Player {
                 self.aur.recent_order = false;
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().button_padding = egui::vec2(10., 7.);
-            ui.spacing_mut().item_spacing.x = 7.;
-            for (i, label) in [
-                "Todo",
-                "Playlists",
-                "Artistas",
-                "Álbumes",
-                "Descargas",
-                "Me gusta",
-            ]
-            .iter()
-            .enumerate()
-            {
-                if chip(ui, label, self.aur.library_filter == i) {
-                    match i {
-                        2 => {
-                            self.afilter.clear();
-                            self.view = View::Artistas;
-                        }
-                        3 => {
-                            self.afilter.clear();
-                            self.view = View::Albumes;
-                        }
-                        4 => {
-                            self.gfilter.clear();
-                            self.view = View::Descargas;
-                        }
-                        _ => self.aur.library_filter = i,
+        if !favorite {
+            // Artistas, Álbumes, Descargas y Me gusta ya están en el menú lateral.
+            ui.horizontal_wrapped(|ui| {
+                for (i, label) in ["Canciones", "Playlists"].iter().enumerate() {
+                    if chip(ui, label, self.aur.library_filter == i) {
+                        self.aur.library_filter = i;
                     }
                 }
-            }
-        });
-        if !favorite {
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Importar lista").clicked() {
-                    self.mixer.imports.open = true;
-                }
-                if self.aur.library_filter != 1 && ui.button("+ Nueva playlist").clicked() {
-                    self.new_name = Some(String::new());
-                }
+                ui.separator();
                 if chip(ui, "Aleatorio", self.shuffle) {
                     self.shuffle_queue();
+                }
+                if chip(ui, "Importar lista", false) {
+                    self.mixer.imports.open = true;
+                }
+                if self.aur.library_filter != 1 && chip(ui, "+ Nueva playlist", false) {
+                    self.new_name = Some(String::new());
                 }
             });
             self.show_msg(ui);
         }
+        super::tour::mark(
+            ui.ctx(),
+            "library",
+            egui::Rect::from_min_max(top, egui::pos2(ui.max_rect().right(), ui.cursor().top())),
+        );
         let filter = self.gfilter.to_lowercase();
         if self.aur.library_filter == 1
             || (self.aur.library_filter == 0 && ui.available_height() > 326.)
@@ -870,6 +933,10 @@ impl Player {
             if !favorite && ui.available_height() > 225. {
                 ui.label(egui::RichText::new("Tu música").font(semibold(21.)));
             }
+            if self.songs.is_empty() {
+                self.empty_library(ui);
+                return;
+            }
             let mut songs: Vec<_> = self
                 .songs
                 .iter()
@@ -908,21 +975,10 @@ impl Player {
                 self.aur.save();
             }
         });
-        if !self.aur.offline {
-            self.downloader.music_form(ui);
-            // Si el formulario ocupa la ventana, al plegarlo vuelve la lista local.
-            if ui.available_height() < 155.0 {
-                return;
-            }
-        } else {
-            ui.label(
-                egui::RichText::new("Modo offline · Tu música descargada sigue disponible.")
-                    .color(colors().body),
-            );
-        }
+        let top = ui.cursor().min;
+        // Va antes del formulario: abierto, puede ocupar el resto de la ventana.
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Tu música descargada").size(22.0));
-            if ui.button("Abrir carpeta").clicked() {
+            if chip(ui, "Abrir carpeta", false) {
                 let opener = if cfg!(windows) {
                     "explorer"
                 } else {
@@ -933,8 +989,35 @@ impl Player {
                 c.arg(music_dir());
                 spawn_detached(c);
             }
+            ui.label(
+                egui::RichText::new("¿Ya tienes MP3? Cópialos en esta carpeta.")
+                    .color(colors().body),
+            );
         });
-        ui.add(egui::TextEdit::singleline(&mut self.gfilter).hint_text("Buscar una descarga"));
+        if !self.aur.offline {
+            self.downloader.music_form(ui, self.songs.is_empty());
+            // Si el formulario ocupa la ventana, al plegarlo vuelve la lista local.
+            if ui.available_height() < 155.0 {
+                super::tour::mark(
+                    ui.ctx(),
+                    "downloads",
+                    egui::Rect::from_min_max(top, ui.max_rect().max),
+                );
+                return;
+            }
+        } else {
+            ui.label(
+                egui::RichText::new("Modo offline · Tu música descargada sigue disponible.")
+                    .color(colors().body),
+            );
+        }
+        ui.label(egui::RichText::new("Tu música descargada").font(semibold(21.)));
+        super::tour::mark(
+            ui.ctx(),
+            "downloads",
+            egui::Rect::from_min_max(top, egui::pos2(ui.max_rect().right(), ui.cursor().top())),
+        );
+        navigation::search_box(ui, &mut self.gfilter, "Buscar una descarga", 340.);
         self.show_msg(ui);
         let f = self.gfilter.to_lowercase();
         let songs: Vec<_> = self
@@ -944,6 +1027,21 @@ impl Player {
             .cloned()
             .collect();
         self.aur_rows(ui, songs, current.as_deref(), true);
+    }
+
+    fn empty_library(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(28.);
+        ui.vertical_centered(|ui| {
+            ui.label(egui::RichText::new("Todavía no hay música aquí").font(semibold(21.)));
+            ui.label(
+                egui::RichText::new("Descarga una canción o copia tus MP3 a la carpeta de música.")
+                    .color(colors().body),
+            );
+            ui.add_space(10.);
+            if primary(ui, "Agregar música") {
+                self.view = View::Descargas;
+            }
+        });
     }
 
     fn aur_artists(&mut self, ui: &mut egui::Ui) {
@@ -959,7 +1057,12 @@ impl Player {
             accent(),
             |_| {},
         );
-        ui.add(egui::TextEdit::singleline(&mut self.afilter).hint_text("Buscar artista"));
+        if self.songs.is_empty() {
+            self.empty_library(ui);
+            return;
+        }
+        navigation::search_box(ui, &mut self.afilter, "Buscar artista", 340.);
+        ui.add_space(8.);
         let filter = self.afilter.to_lowercase();
         let list: Vec<_> = index
             .iter()
@@ -1093,9 +1196,7 @@ impl Player {
             |_| {},
         );
         ui.horizontal(|ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.afilter).hint_text("Buscar álbum o artista"),
-            );
+            navigation::search_box(ui, &mut self.afilter, "Buscar álbum o artista", 340.);
             if chip(ui, "Cuadrícula", !self.aur.album_list) {
                 self.aur.album_list = false;
             }
@@ -1287,19 +1388,13 @@ impl Player {
         let area = ui.available_rect_before_wrap();
         self.aur_ambient_cover(ui, current.as_deref());
         let elapsed = self.aur.entered.elapsed().as_secs_f32();
-        let t = (elapsed / 0.24).clamp(0.0, 1.0);
-        let offset = if lyrics {
-            (1.0 - t).powi(3) * 12.0
-        } else {
-            0.0
-        };
+        let t = motion::enter(ui.ctx(), elapsed, 0., 0.26);
+        let offset = (1.0 - t) * if self.aur.from_outside { 34.0 } else { 12.0 };
         let mut child =
             ui.new_child(egui::UiBuilder::new().max_rect(area.translate(egui::vec2(0.0, offset))));
         child.set_clip_rect(area);
+        child.multiply_opacity(0.25 + 0.75 * t);
         self.aur_expanded_content(&mut child, current, now, playing, lyrics);
-        if offset > 0.0 {
-            ui.ctx().request_repaint();
-        }
         ui.allocate_space(area.size());
     }
 
@@ -1735,7 +1830,12 @@ impl Player {
             }
             let distance = ((line.center().y - focus).abs() / area.height()).min(0.55);
             let emphasis = (1.0 - distance * 1.55).clamp(0.25, 1.0);
-            let highlighted = active_line == Some(i) || click.hovered();
+            let lit = motion::toggle(
+                ui.ctx(),
+                id.with(("lit", i)),
+                active_line == Some(i) || click.hovered(),
+                0.22,
+            );
             if ghost || on_cover {
                 painter.galley_with_override_text_color(
                     pos + egui::vec2(2.0, 2.0),
@@ -1754,17 +1854,13 @@ impl Player {
                 galley.clone(),
                 if ghost || on_cover {
                     let alpha = if ghost { 166. } else { 255. };
-                    egui::Color32::from_white_alpha(if highlighted {
-                        alpha as u8
-                    } else {
-                        (alpha * 0.58 * emphasis) as u8
-                    })
-                } else if highlighted {
-                    colors().ink
+                    let dim = 0.58 * emphasis;
+                    egui::Color32::from_white_alpha((alpha * (dim + (1. - dim) * lit)) as u8)
                 } else {
+                    let dim = 0.22 + 0.46 * emphasis;
                     colors()
                         .bg
-                        .lerp_to_gamma(colors().ink, 0.22 + 0.46 * emphasis)
+                        .lerp_to_gamma(colors().ink, dim + (1. - dim) * lit)
                 },
             );
             if !ghost && active_line == Some(i) {

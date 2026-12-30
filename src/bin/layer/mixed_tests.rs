@@ -343,13 +343,13 @@ fn isolated_provider_failures() {
     }
     p.retry_online();
     wait(p, |p| !p.mixer.active);
-    assert_eq!(p.mixer.queue.current, Some(4), "{}", p.mixer.notice);
-    assert_eq!(calls(), 6);
-    println!("temporary restriction paused, private videos=3 stopped index=4");
-    p.mixer.queue.tracks[4] = make("waiting0001");
+    assert_eq!(p.mixer.queue.current, Some(2), "{}", p.mixer.notice);
+    assert_eq!(calls(), 4);
+    println!("temporary restriction paused, unavailable paused at index=2");
+    p.mixer.queue.tracks[2] = make("waiting0001");
     p.retry_online();
     let start = Instant::now();
-    while calls() != 7 {
+    while calls() != 5 {
         assert!(start.elapsed().as_secs() < 8);
         p.poll_engine(&ctx);
         thread::sleep(Duration::from_millis(25));
@@ -368,11 +368,11 @@ fn isolated_provider_failures() {
         p.poll_engine(&ctx);
     }
     assert!(!p.mixer.active && !p.mixer.loading);
-    assert_eq!(p.mixer.queue.current, Some(4));
-    assert_eq!(calls(), 7);
+    assert_eq!(p.mixer.queue.current, Some(2));
+    assert_eq!(calls(), 5);
     assert!(p.mixer.notice.contains("minuto"));
     println!(
-        "timeout elapsed_ms={} index=4 calls=7",
+        "timeout elapsed_ms={} index=2 calls=5",
         start.elapsed().as_millis()
     );
     p.play_index(1);
@@ -401,4 +401,62 @@ fn isolated_provider_failures() {
     assert!(p.mixer.notice.contains("cancelada"));
     assert_eq!(p.mixer.queue.current, Some(4));
     println!("manual cancel kept index=4");
+}
+
+#[test]
+#[ignore = "Requiere un HOME temporal y un directorio de música vacío"]
+fn unavailable_preserves_queue_and_panel() {
+    assert_eq!(
+        std::env::var_os("LAYER_QUEUE_LAB").map(PathBuf::from),
+        Some(home())
+    );
+    let mut player = Player::new();
+    let track = SearchTrack {
+        id: "fixture0001".into(),
+        title: "Prueba".into(),
+        uploader: String::new(),
+        duration: None,
+        thumbnail: String::new(),
+    };
+    player.aur.offline = false;
+    player.mixer.queue.tracks = vec![Item::Video(track.clone()), Item::Video(track.clone())];
+    player.mixer.queue.current = Some(0);
+    player.online.stream = Some(online::Stream {
+        track,
+        cover: None,
+        ready: false,
+        regular: true,
+        started: Instant::now(),
+    });
+    player.mixer.open = false;
+    player.mixer.active = true;
+    let (tx, rx) = std::sync::mpsc::channel();
+    player.mixer.engine.events = rx;
+    let before = player.mixer.queue.encode();
+    tx.send(engine::Event::Problem(
+        player.mixer.engine.generation,
+        engine::Failure::Unavailable,
+    ))
+    .unwrap();
+    player.poll_audio();
+    assert_eq!(player.mixer.queue.encode(), before);
+    assert!(!player.mixer.active && !player.mixer.loading && !player.mixer.open);
+    assert!(player.mixer.notice.contains("disponible"));
+    player.mixer.active = true;
+    tx.send(engine::Event::Problem(
+        player.mixer.engine.generation,
+        engine::Failure::Blocked("Verificación requerida"),
+    ))
+    .unwrap();
+    player.poll_audio();
+    assert_eq!(player.mixer.online_hold, Some("Verificación requerida"));
+    assert_eq!(player.mixer.queue.encode(), before);
+    assert!(!player.mixer.open && !player.mixer.active);
+    player.mixer.active = true;
+    player.mixer.loading = true;
+    player.online.stream.as_mut().unwrap().started -= Duration::from_secs(61);
+    player.poll_audio();
+    assert!(player.mixer.notice.contains("minuto"));
+    assert_eq!(player.mixer.queue.encode(), before);
+    assert!(!player.mixer.open && !player.mixer.loading && !player.mixer.active);
 }

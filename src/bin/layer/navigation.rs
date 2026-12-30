@@ -13,6 +13,7 @@ enum Symbol {
     Search,
     Add,
     Clear,
+    Help,
 }
 
 fn symbol(p: &egui::Painter, c: Pos2, kind: Symbol, color: Color32) {
@@ -83,10 +84,43 @@ fn symbol(p: &egui::Painter, c: Pos2, kind: Symbol, color: Color32) {
             line(&[(-5., -5.), (5., 5.)]);
             line(&[(-5., 5.), (5., -5.)]);
         }
+        Symbol::Help => {
+            p.circle_stroke(c, 9., stroke);
+            p.text(c, egui::Align2::CENTER_CENTER, "?", semibold(12.5), color);
+        }
     }
 }
 
-fn brand(ui: &mut Ui, compact: bool) -> bool {
+/// Buscador con forma de cápsula, igual en todas las pantallas.
+pub(super) fn search_box(ui: &mut Ui, text: &mut String, hint: &str, width: f32) {
+    let width = width.min(ui.available_width());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 38.), Sense::hover());
+    let p = colors();
+    ui.painter().rect_filled(rect, 19., p.white);
+    symbol(
+        ui.painter(),
+        rect.left_center() + vec2(20., 0.),
+        Symbol::Search,
+        p.muted,
+    );
+    let field = Rect::from_min_max(rect.min + vec2(38., 0.), rect.max - vec2(14., 0.));
+    let response = ui.put(
+        field,
+        egui::TextEdit::singleline(text)
+            .frame(false)
+            .vertical_align(egui::Align::Center)
+            .hint_text(egui::RichText::new(hint).color(p.muted)),
+    );
+    let stroke = if response.has_focus() {
+        Stroke::new(1.6_f32, p.accent_bar())
+    } else {
+        Stroke::new(1.0_f32, p.border)
+    };
+    ui.painter().rect_stroke(rect, 19., stroke);
+    ui.advance_cursor_after_rect(rect);
+}
+
+fn brand(ui: &mut Ui, compact: bool, songs: usize) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.), Sense::click());
     let c = if compact {
         rect.center()
@@ -94,19 +128,23 @@ fn brand(ui: &mut Ui, compact: bool) -> bool {
         rect.left_center() + vec2(28., 0.)
     };
     let p = ui.painter();
-    for (y, mix) in [(8., 0.55), (0., 0.25), (-8., 0.)] {
-        let mid = c + vec2(0., y);
-        p.add(egui::Shape::convex_polygon(
-            vec![
-                mid - vec2(17., 0.),
-                mid - vec2(0., 8.),
-                mid + vec2(17., 0.),
-                mid + vec2(0., 8.),
-            ],
-            accent().lerp_to_gamma(colors().ink, mix),
-            Stroke::NONE,
-        ));
-    }
+    // Al llegar a una meta, el cuadrito nuevo aparece creciendo.
+    let level = ui.ctx().animate_value_with_time(
+        egui::Id::new("layer-logo-level"),
+        logo::lit(songs) as f32,
+        0.7,
+    );
+    let empty = colors().border.lerp_to_gamma(colors().ink, 0.07);
+    logo::paint(p, c, 34., level, accent(), empty);
+    super::super::tour::mark(
+        ui.ctx(),
+        "logo",
+        if compact {
+            rect
+        } else {
+            rect.with_max_x(c.x + 120.)
+        },
+    );
     if !compact {
         p.text(
             c + vec2(28., -1.),
@@ -127,15 +165,38 @@ fn brand(ui: &mut Ui, compact: bool) -> bool {
     }
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(if compact {
-            "Expandir barra lateral"
-        } else {
-            "Compactar barra lateral"
-        })
+        .on_hover_text(format!(
+            "{}\n{}",
+            logo::progress(songs),
+            if compact {
+                "Clic para abrir el menú"
+            } else {
+                "Clic para encoger el menú"
+            }
+        ))
         .clicked()
 }
 
-fn nav_item(ui: &mut Ui, label: &str, icon: Option<Symbol>, active: bool) -> bool {
+/// Fondo de la opción elegida, con su marca a la izquierda.
+fn nav_highlight(rect: Rect) -> [egui::Shape; 2] {
+    let p = colors();
+    let surface = p
+        .white
+        .lerp_to_gamma(p.yellow, if p.dark { 0.23 } else { 0.30 });
+    let mark = Rect::from_center_size(rect.left_center() + vec2(2., 0.), vec2(3., 19.));
+    [
+        egui::Shape::rect_filled(rect, 11., surface),
+        egui::Shape::rect_filled(mark, 1.5, p.yellow),
+    ]
+}
+
+/// Dónde quedó la opción elegida del menú fijo en este cuadro.
+fn chosen_id() -> egui::Id {
+    egui::Id::new("layer-nav-chosen")
+}
+
+/// `fixed`: el fondo elegido se desliza entre opciones y lo pinta el menú.
+fn nav_item(ui: &mut Ui, label: &str, icon: Option<Symbol>, active: bool, fixed: bool) -> bool {
     let p = colors();
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 42.), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -143,20 +204,12 @@ fn nav_item(ui: &mut Ui, label: &str, icon: Option<Symbol>, active: bool) -> boo
     let hover = ui
         .ctx()
         .animate_bool_with_time(response.id, response.hovered(), 0.13);
-    let surface = if active {
-        p.white
-            .lerp_to_gamma(p.yellow, if p.dark { 0.23 } else { 0.30 })
-    } else {
-        p.white
-    };
-    painter.rect_filled(rect, 11., surface.lerp_to_gamma(p.ink, hover * 0.06));
-    if active {
-        painter.rect_filled(
-            Rect::from_center_size(rect.left_center() + vec2(2., 0.), vec2(3., 19.)),
-            1.5,
-            p.yellow,
-        );
+    if active && fixed {
+        ui.ctx().data_mut(|d| d.insert_temp(chosen_id(), rect));
+    } else if active {
+        painter.extend(nav_highlight(rect));
     }
+    painter.rect_filled(rect, 11., p.ink.gamma_multiply(hover * 0.06));
     let compact = rect.width() < 90.;
     let center = if compact {
         rect.center()
@@ -219,6 +272,7 @@ impl Player {
         } else {
             178.
         };
+        let width = motion::value(ctx, egui::Id::new("layer-nav-width"), width, 0.16).round();
         egui::SidePanel::left("aur-nav")
             .exact_width(width)
             .resizable(false)
@@ -233,7 +287,7 @@ impl Player {
             )
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y = 5.;
-                if brand(ui, compact) {
+                if brand(ui, compact, self.songs.len()) {
                     ctx.data_mut(|d| d.insert_temp(key, !compact));
                 }
                 ui.add_space(if ui.available_height() < 500. {
@@ -241,7 +295,23 @@ impl Player {
                 } else {
                     20.
                 });
+                // El tutorial queda siempre al pie, aunque haya muchas playlists.
+                let help = egui::TopBottomPanel::bottom("nav-help")
+                    .frame(egui::Frame::none())
+                    .show_separator_line(false)
+                    .show_inside(ui, |ui| {
+                        nav_item(ui, "Tutorial", Some(Symbol::Help), false, false)
+                    });
+                if help.inner {
+                    self.start_tour();
+                }
                 let liked = self.view == View::Biblioteca && self.aur.library_filter == 5;
+                let highlight = [
+                    ui.painter().add(egui::Shape::Noop),
+                    ui.painter().add(egui::Shape::Noop),
+                ];
+                ctx.data_mut(|d| d.remove::<Rect>(chosen_id()));
+                let top = ui.cursor().min;
                 for (label, icon, view) in [
                     ("Inicio", Symbol::Home, View::Musica),
                     ("Biblioteca", Symbol::Library, View::Biblioteca),
@@ -256,7 +326,7 @@ impl Player {
                                 (View::Artista(_), View::Artistas)
                                     | (View::Album(_, _), View::Albumes)
                             ));
-                    if nav_item(ui, label, Some(icon), active) {
+                    if nav_item(ui, label, Some(icon), active, true) {
                         if view == View::Biblioteca {
                             self.open_library_filter(0);
                         } else {
@@ -265,12 +335,29 @@ impl Player {
                         self.filter.clear();
                     }
                 }
+                let zone = |ui: &Ui, top: Pos2| {
+                    Rect::from_min_max(top, pos2(ui.max_rect().right(), ui.cursor().top()))
+                };
+                super::super::tour::mark(ui.ctx(), "menu", zone(ui, top));
                 ui.add_space(12.);
                 ui.separator();
                 ui.add_space(12.);
-                if nav_item(ui, "Me gusta", None, liked) {
+                let top = ui.cursor().min;
+                if nav_item(ui, "Me gusta", None, liked, true) {
                     self.filter.clear();
                     self.open_library_filter(5);
+                }
+                let glide = egui::Id::new("layer-nav-glide");
+                if let Some(rect) = ctx.data(|d| d.get_temp::<Rect>(chosen_id())) {
+                    // Solo se desliza de arriba abajo; al encoger el menú sigue su ancho.
+                    let lane = Rect::from_x_y_ranges(0.0..=1., rect.y_range());
+                    let lane = motion::glide(ctx, glide, lane, 0.22);
+                    let place = Rect::from_x_y_ranges(rect.x_range(), lane.y_range());
+                    for (slot, shape) in highlight.into_iter().zip(nav_highlight(place)) {
+                        ui.painter().set(slot, shape);
+                    }
+                } else {
+                    motion::forget(ctx, glide);
                 }
                 ui.add_space(8.);
                 if !compact {
@@ -283,9 +370,10 @@ impl Player {
                         );
                     });
                 }
-                if nav_item(ui, "Nueva playlist", Some(Symbol::Add), false) {
+                if nav_item(ui, "Nueva playlist", Some(Symbol::Add), false, false) {
                     self.new_name = Some(String::new());
                 }
+                super::super::tour::mark(ui.ctx(), "playlists", zone(ui, top));
                 egui::ScrollArea::vertical()
                     .id_salt("nav-playlists")
                     .auto_shrink([false, true])
@@ -293,7 +381,7 @@ impl Player {
                         for name in &self.playlists {
                             let active =
                                 matches!(&self.view, View::Playlist(selected) if selected==name);
-                            if nav_item(ui, name, Some(Symbol::Playlist), active) {
+                            if nav_item(ui, name, Some(Symbol::Playlist), active, false) {
                                 self.filter.clear();
                                 self.view = View::Playlist(name.clone());
                             }
@@ -310,6 +398,7 @@ impl Player {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.;
             let (switch, _) = ui.allocate_exact_size(vec2(272., 48.), Sense::hover());
+            super::super::tour::mark(ui.ctx(), "online", switch);
             ui.painter().rect_filled(switch, 24., palette.white);
             ui.painter()
                 .rect_stroke(switch, 24., Stroke::new(1.0_f32, palette.border));
@@ -394,6 +483,7 @@ impl Player {
         let width = if online { available - 108. } else { available };
         let width = width.max(126.);
         let (rect, _) = ui.allocate_exact_size(vec2(width, 42.), Sense::hover());
+        super::super::tour::mark(ui.ctx(), "search", rect);
         let p = colors();
         ui.painter().rect_filled(rect, 21., p.white);
         symbol(

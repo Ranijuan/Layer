@@ -234,7 +234,7 @@ impl Player {
                     let (label,item)=&im.preview[i];
                     ui.horizontal(|ui|{
                         ui.label(format!("{}",i+1));
-                        if let Some(source)=item {ui.label(egui::RichText::new(if matches!(source,Item::Local(_)){"Local"}else{"YouTube"}).color(accent()));}
+                        if let Some(source)=item {ui.label(egui::RichText::new(if matches!(source,Item::Local(_)){"Local"}else{"YouTube"}).color(aur::colors().accent_text()));}
                         else if ui.add_enabled(!self.aur.offline,egui::Button::new("Buscar")).clicked(){
                             im.pending=Some(i);search=Some(label.clone());
                         }

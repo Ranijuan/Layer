@@ -213,8 +213,8 @@ impl Player {
             .and_then(|c| c.tint)
             .unwrap_or(Color32::from_rgb(130, 143, 182));
         b.backdrop(ui, tint);
-        self.aur_cover(ui, b.cover, art.as_deref(), "Layer");
         let details = self.aur_track_details(current, now);
+        self.aur_live_cover(ui, b.cover, art.as_deref(), &details.title, "banner");
         let (status, title, artist) = if empty {
             (
                 "LAYER",
@@ -425,11 +425,17 @@ impl Player {
                 let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                 let active = current == Some(path.as_path());
                 let art = Rect::from_min_size(rect.min, vec2(side, side));
-                self.aur_cover(ui, art, Some(path), "Me gusta");
+                let t = motion::toggle(
+                    ui.ctx(),
+                    response.id.with("play"),
+                    response.hovered() || active,
+                    0.14,
+                );
+                self.aur_cover(ui, art.shrink(2. * t), Some(path), &song_name(path));
                 let p = ui.painter_at(rect);
-                if response.hovered() || active {
+                if t > 0. {
                     let c = art.right_bottom() - vec2(28., 28.);
-                    p.circle_filled(c, 19., accent());
+                    p.circle_filled(c, 19. * t, accent());
                     draw_icon(
                         &p,
                         if active && playing {
@@ -438,7 +444,7 @@ impl Player {
                             Icon::Play
                         },
                         c,
-                        7.,
+                        7. * t,
                         colors().on_accent,
                     );
                 }
@@ -469,6 +475,66 @@ impl Player {
         });
         if let Some(index) = selected {
             self.play_list(favorites, index);
+        }
+    }
+
+    /// Con la biblioteca vacía, tres atajos para empezar.
+    fn first_steps(&mut self, ui: &mut Ui) {
+        ui.add_space(18.);
+        ui.label(egui::RichText::new("Empieza por aquí").font(semibold(21.)));
+        ui.add_space(4.);
+        let width = ((ui.available_width() - 32.) / 3.).max(120.);
+        let mut chosen = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.;
+            for (i, (title, text)) in [
+                ("Escucha en línea", "Busca cualquier canción en YouTube."),
+                ("Agrega tu música", "Descarga o copia tus MP3."),
+                ("Mira el tutorial", "Conoce todo en un minuto."),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let (rect, response) = ui.allocate_exact_size(vec2(width, 112.), Sense::click());
+                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                let c = colors();
+                let p = ui.painter_at(rect.expand(1.));
+                let hover = ui
+                    .ctx()
+                    .animate_bool_with_time(response.id, response.hovered(), 0.13);
+                p.rect(
+                    rect,
+                    16.,
+                    c.white.lerp_to_gamma(accent(), hover * 0.12),
+                    Stroke::new(1.0_f32, c.border.lerp_to_gamma(accent(), hover)),
+                );
+                let badge = rect.min + vec2(32., 32.);
+                p.circle_filled(badge, 14., accent());
+                p.text(
+                    badge,
+                    Align2::CENTER_CENTER,
+                    i + 1,
+                    semibold(13.),
+                    c.on_accent,
+                );
+                for (y, value, font, color) in [
+                    (66., title, semibold(15.), c.ink),
+                    (89., text, FontId::proportional(13.), c.body),
+                ] {
+                    let line = single_line(&p, value, font, color, width - 36.);
+                    let at = rect.min + vec2(18., y - line.size().y / 2.);
+                    p.galley(at, line, color);
+                }
+                if response.clicked() {
+                    chosen = Some(i);
+                }
+            }
+        });
+        match chosen {
+            Some(0) if !self.aur.offline => self.view = View::EnLinea,
+            Some(0 | 1) => self.view = View::Descargas,
+            Some(_) => self.start_tour(),
+            None => {}
         }
     }
 
@@ -524,6 +590,7 @@ impl Player {
                 self.home_banner(ui, current, now, playing);
                 self.favorites_strip(ui, current, playing);
                 if self.aur.recent.is_empty() {
+                    self.first_steps(ui);
                     return;
                 }
                 ui.separator();

@@ -118,9 +118,8 @@ impl Player {
         let rect = Rect::from_center_size(center, vec2(236., 40.));
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 20., colors().white);
-        let slide = ui
-            .ctx()
-            .animate_bool_with_time(ui.id().with("stage-tab"), lyrics, 0.16);
+        let slide = ui.id().with("stage-tab");
+        let slide = motion::ease(motion::toggle(ui.ctx(), slide, lyrics, 0.2));
         let selected = Rect::from_min_size(rect.min + vec2(3. + slide * 115., 3.), vec2(115., 34.));
         p.rect_filled(selected, 17., accent());
         for (index, label) in ["Reproductor", "Letra"].iter().enumerate() {
@@ -209,6 +208,15 @@ impl Player {
             pos2(area.center().x - width / 2., top),
             vec2(width, width * ratio),
         );
+        let origin = sleeve.center_bottom() + vec2(0., gap);
+        // En pausa la portada se recoge un poco.
+        let rest = egui::Id::new("stage-rest");
+        let rest = motion::ease(motion::toggle(ui.ctx(), rest, !playing, 0.3));
+        let sleeve = if vinyl {
+            sleeve
+        } else {
+            motion::scale(sleeve, 1. - 0.05 * rest)
+        };
         if vinyl {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(sleeve));
             self.draw_turntable(&mut child, path, playing, width, false);
@@ -221,14 +229,13 @@ impl Player {
                     Color32::from_black_alpha(6),
                 );
             }
-            self.aur_cover(ui, sleeve, path, "Layer");
+            self.aur_live_cover(ui, sleeve, path, &details.title, "stage");
             p.rect_stroke(
                 sleeve,
                 14.,
                 Stroke::new(1_f32, Color32::from_white_alpha(32)),
             );
         }
-        let origin = sleeve.center_bottom() + vec2(0., gap);
         let title_box =
             Rect::from_center_size(origin + vec2(0., title.size().y / 2.), title.size());
         ui.interact(title_box, ui.id().with("album-title"), Sense::hover())

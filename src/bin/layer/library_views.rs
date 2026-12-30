@@ -2,6 +2,7 @@
 use super::*;
 
 impl Player {
+    /// Las primeras filas entran una tras otra al abrir una lista.
     pub(super) fn song_row(
         &mut self,
         ui: &mut egui::Ui,
@@ -10,19 +11,37 @@ impl Player {
         current: bool,
         show_file_size: bool,
     ) -> RowOut {
+        let delay = self.aur.next_row().min(14) as f32 * 0.028;
+        let t = motion::enter(ui.ctx(), self.aur.rows_elapsed(), delay, 0.24);
+        let opacity = ui.opacity();
+        ui.set_opacity(opacity * t);
+        let out = self.song_row_content(ui, p, subtitle, current, show_file_size, 16. * (1. - t));
+        ui.set_opacity(opacity);
+        out
+    }
+
+    fn song_row_content(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &PathBuf,
+        subtitle: &str,
+        current: bool,
+        show_file_size: bool,
+        shift: f32,
+    ) -> RowOut {
         let mut out = RowOut::default();
         let width = ui.available_width();
         let (rect, _) = ui.allocate_exact_size(egui::vec2(width, ROW_H), egui::Sense::hover());
         if !ui.is_rect_visible(rect) {
             return out;
         }
+        let rect = rect.translate(egui::vec2(shift, 0.));
         let resp = ui.interact(rect, ui.id().with(("fila", p)), egui::Sense::click());
+        let hover = motion::toggle(ui.ctx(), resp.id.with("hover"), resp.hovered(), 0.12);
         let fill = if current {
             aur::colors().bg.lerp_to_gamma(accent(), 0.15)
-        } else if resp.hovered() {
-            aur::colors().soft
         } else {
-            aur::colors().bg
+            aur::colors().bg.lerp_to_gamma(aur::colors().soft, hover)
         };
         ui.painter().rect_filled(rect, 11.0, fill);
         if current {
@@ -54,6 +73,10 @@ impl Player {
         }
         let name = song_name(p);
         self.aur_cover(ui, cover_rect, Some(p), &name);
+        if current {
+            let playing = self.playing_flag.load(Ordering::Acquire);
+            motion::bars(ui, cover_rect, playing, accent());
+        }
 
         let text_rect = egui::Rect::from_min_max(
             egui::pos2(cover_rect.right() + 10.0, rect.top() + 8.0),
@@ -131,7 +154,7 @@ impl Player {
                     egui::Direction::LeftToRight,
                 )),
         );
-        bui.menu_button("⋯", |ui| {
+        bui.menu_button("•••", |ui| {
             ui.set_min_width(200.0);
             if ui.button("Reproducir a continuación").clicked() {
                 self.enqueue(queue::Item::Local(p.clone()), true);

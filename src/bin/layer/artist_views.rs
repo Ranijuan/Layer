@@ -44,15 +44,21 @@ impl Player {
                     .split_once(" - ")
                     .map(|(_, t)| t.to_string())
                     .unwrap_or(name);
-                let found =
+                let Ok(found) =
                     lookup_song_album(&strip_noise(&first), &clean_title_for_lyrics(&title))
-                        .unwrap_or(("Sencillos".to_string(), 0));
+                else {
+                    thread::sleep(NETWORK_RETRY);
+                    break;
+                };
                 let snapshot = {
                     let mut c = cache.lock().unwrap();
-                    c.insert(key, found);
-                    c.clone()
+                    let known = found.is_some();
+                    c.insert(key, found.unwrap_or(("Sencillos".to_string(), 0)));
+                    known.then(|| c.clone())
                 };
-                save_song_albums(&snapshot);
+                if let Some(snapshot) = snapshot {
+                    save_song_albums(&snapshot);
+                }
                 thread::sleep(Duration::from_millis(400));
             }
             flag.store(false, Ordering::Release);

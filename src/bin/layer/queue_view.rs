@@ -94,7 +94,11 @@ impl Player {
                 }
                 if let Some(item) = self.mixer.current() {
                     ui.separator();
-                    ui.label(egui::RichText::new("AHORA").small().color(accent()));
+                    ui.label(
+                        egui::RichText::new("AHORA")
+                            .small()
+                            .color(aur::colors().accent_text()),
+                    );
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(item.label()).font(aur::semibold(17.)),
@@ -137,7 +141,7 @@ impl Player {
                                         "En línea"
                                     })
                                     .small()
-                                    .color(accent()),
+                                    .color(aur::colors().accent_text()),
                                 );
                                 ui.add_sized(
                                     egui::vec2((ui.available_width() - 124.).max(50.), 30.),

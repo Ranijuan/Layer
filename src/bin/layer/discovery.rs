@@ -258,7 +258,7 @@ impl Player {
                         {
                             self.enqueue(queue::Item::Video(track.clone()), false);
                         }
-                        ui.menu_button("⋯", |ui| {
+                        ui.menu_button("•••", |ui| {
                             if ui.button("Reproducir ahora").clicked() {
                                 self.play_now(queue::Item::Video(track.clone()));
                                 ui.close_menu();

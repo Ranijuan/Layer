@@ -8,7 +8,6 @@ pub struct Mixer {
     pub active: bool,
     pub loading: bool,
     pub online_hold: Option<&'static str>,
-    unavailable: u8,
     local_copy: Option<(String, f32, bool)>,
     pub open: bool,
     pub name: String,
@@ -35,7 +34,6 @@ impl Mixer {
             active: false,
             loading: false,
             online_hold: None,
-            unavailable: 0,
             local_copy: None,
             open: false,
             name: String::new(),
@@ -106,7 +104,6 @@ impl Player {
     }
 
     pub fn play_index(&mut self, i: usize) {
-        self.mixer.unavailable = 0;
         self.select_index(i);
     }
 
@@ -314,9 +311,6 @@ impl Player {
                 i = i.rem_euclid(n as isize);
             }
             if self.can_play(&q.tracks[i as usize]) {
-                if !automatic {
-                    self.mixer.unavailable = 0;
-                }
                 self.select_index(i as usize);
                 return;
             }
@@ -340,7 +334,6 @@ impl Player {
     pub(super) fn retry_online(&mut self) {
         if !self.mixer.active && !self.aur.offline && self.online.stream.is_some() {
             self.mixer.online_hold = None;
-            self.mixer.unavailable = 0;
             self.start_current(self.saved_pos, false);
         }
     }
@@ -359,16 +352,6 @@ impl Player {
         self.mixer.notice = format!("Cola en pausa. {reason}");
         self.online.notice = self.mixer.notice.clone();
         self.mixer.save();
-        self.mixer.open = true;
-    }
-
-    fn unavailable_track(&mut self) {
-        self.mixer.unavailable += 1;
-        if self.mixer.unavailable >= 3 {
-            self.pause_queue("Tres canciones seguidas no están disponibles.");
-            return;
-        }
-        self.skip_failed();
     }
 
     fn failed_track(&mut self) {
@@ -426,10 +409,8 @@ impl Player {
                             if s.playing && s.position > 0. {
                                 stream.ready = true;
                                 self.mixer.loading = false;
-                                self.mixer.unavailable = 0;
                             }
                         } else if s.path.is_some() {
-                            self.mixer.unavailable = 0;
                             self.mixer.loading = false;
                             *self.now.lock().unwrap() = s.now;
                             *self.now_album.lock().unwrap() = s.album;
@@ -455,7 +436,9 @@ impl Player {
                             self.mixer.online_hold = Some(reason);
                             self.pause_queue(reason);
                         }
-                        engine::Failure::Unavailable => self.unavailable_track(),
+                        engine::Failure::Unavailable => self.pause_queue(
+                            "La fuente no está disponible. Puedes reintentar o elegir otra pista.",
+                        ),
                     }
                 }
                 Event::Failed(s) => {

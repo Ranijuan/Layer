@@ -30,6 +30,8 @@ mod imports;
 #[cfg(target_os = "linux")]
 #[path = "layer/linux.rs"]
 mod linux;
+#[path = "layer/logo.rs"]
+mod logo;
 #[path = "layer/lyrics.rs"]
 mod lyrics;
 #[cfg(test)]
@@ -37,6 +39,8 @@ mod lyrics;
 mod mixed_tests;
 #[path = "layer/mixer.rs"]
 mod mixer;
+#[path = "layer/motion.rs"]
+mod motion;
 #[path = "layer/playback.rs"]
 mod playback;
 #[path = "layer/playlist_import.rs"]
@@ -49,6 +53,8 @@ mod queue;
 mod queue_view;
 #[path = "layer/themes.rs"]
 mod themes;
+#[path = "layer/tour.rs"]
+mod tour;
 #[path = "layer/updater.rs"]
 mod updater;
 #[path = "layer/video.rs"]
@@ -129,7 +135,7 @@ fn theme(ctx: &egui::Context) {
         s.spacing.item_spacing = egui::vec2(12.0, 12.0);
         s.spacing.button_padding = egui::vec2(16.0, 10.0);
         s.text_styles
-            .insert(egui::TextStyle::Heading, egui::FontId::proportional(30.0));
+            .insert(egui::TextStyle::Heading, aur::semibold(19.0));
         s.text_styles
             .insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
     });
@@ -225,7 +231,12 @@ fn artist_cache_path() -> PathBuf {
 fn load_artist_cache() -> HashMap<String, String> {
     fs::read_to_string(artist_cache_path())
         .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
+        .and_then(|s| serde_json::from_str::<HashMap<String, String>>(&s).ok())
+        .map(|mut cache| {
+            // Versiones anteriores guardaban aquí los fallos de conexión.
+            cache.retain(|_, artist| artist != "Artista desconocido");
+            cache
+        })
         .unwrap_or_default()
 }
 
@@ -303,32 +314,32 @@ mod lyrics_tests {
     }
 }
 
-fn artist_from_deezer(path: &Path) -> Option<(String, Option<String>)> {
-    let title = clean_artist_query(&song_name(path));
-    let url = format!("https://api.deezer.com/search?q={}", url_encode(&title));
-    let output = tool_command("curl")
-        .args(["-fsSL", "--max-time", "5", &url])
-        .output()
-        .ok()?;
-    let json: Value = serde_json::from_slice(&output.stdout).ok()?;
-    let first = json.get("data")?.as_array()?.first()?;
-    let returned = first.get("title")?.as_str()?;
+/// La consulta no llegó a responder. No significa que la canción no exista.
+#[derive(Debug, PartialEq)]
+struct NetworkError;
+
+/// Espera tras un fallo de red antes de volver a intentar.
+const NETWORK_RETRY: Duration = Duration::from_secs(30);
+
+fn same_text(a: &str, b: &str) -> bool {
     let norm = |s: &str| {
         s.to_lowercase()
             .chars()
             .filter(|c| c.is_alphanumeric())
             .collect::<String>()
     };
-    if !norm(returned).contains(&norm(&title)) && !norm(&title).contains(&norm(returned)) {
-        return None;
-    }
-    let artist = first.get("artist")?.get("name")?.as_str()?.to_string();
-    let picture = first
-        .get("artist")?
-        .get("picture_big")
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
-    Some((artist, picture))
+    let (a, b) = (norm(a), norm(b));
+    !a.is_empty() && !b.is_empty() && (a.contains(&b) || b.contains(&a))
+}
+
+fn artist_from_deezer(path: &Path) -> Result<Option<String>, NetworkError> {
+    let title = clean_artist_query(&song_name(path));
+    let json = deezer_search(&title)?;
+    Ok(json["data"]
+        .get(0)
+        .filter(|song| same_text(song["title"].as_str().unwrap_or(""), &title))
+        .and_then(|song| song["artist"]["name"].as_str())
+        .map(str::to_string))
 }
 
 fn human_size(bytes: u64) -> String {
@@ -689,11 +700,23 @@ fn round_button(
     let hover_t = ui
         .ctx()
         .animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.12);
-    let press = resp.is_pointer_button_down_on();
+    let press = motion::toggle(
+        ui.ctx(),
+        resp.id.with("press"),
+        resp.is_pointer_button_down_on(),
+        0.08,
+    );
+    // Al pasar de reproducir a pausa, el icono nuevo entra creciendo.
+    let swap = motion::since(
+        ui.ctx(),
+        resp.id.with("icon"),
+        (std::mem::discriminant(&icon), active),
+        0.28,
+    );
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let scale = 1.0 + 0.08 * hover_t - if press { 0.1 } else { 0.0 };
+    let scale = 1.0 + 0.08 * hover_t - 0.12 * press;
     let r = diameter / 2.0 * scale;
     let c = rect.center();
     let painter = ui.painter();
@@ -714,11 +737,15 @@ fn round_button(
             aur::colors().ink,
         )
     };
+    if swap < 1.0 {
+        let ring = accent().gamma_multiply(0.7 * (1.0 - swap));
+        painter.circle_stroke(c, r + 9.0 * swap, egui::Stroke::new(2.0_f32, ring));
+    }
     painter.circle_filled(c, r, fill);
     if active && !primary {
         painter.circle_stroke(c, r, egui::Stroke::new(1.2_f32, accent()));
     }
-    draw_icon(painter, icon, c, r * 0.42, fg);
+    draw_icon(painter, icon, c, r * 0.42 * (0.55 + 0.45 * swap), fg);
     resp.on_hover_text(tip)
 }
 
@@ -797,7 +824,10 @@ fn load_song_albums() -> HashMap<String, (String, u64)> {
                 v.get(0).and_then(|x| x.as_str()),
                 v.get(1).and_then(|x| x.as_u64()),
             ) {
-                out.insert(k, (a.to_string(), id));
+                // El id 0 es "no encontrado", también por falta de red: se vuelve a consultar.
+                if id != 0 {
+                    out.insert(k, (a.to_string(), id));
+                }
             }
         }
     }
@@ -807,6 +837,7 @@ fn load_song_albums() -> HashMap<String, (String, u64)> {
 fn save_song_albums(map: &HashMap<String, (String, u64)>) {
     let obj: serde_json::Map<String, Value> = map
         .iter()
+        .filter(|(_, (_, id))| *id != 0)
         .map(|(k, (a, id))| (k.clone(), serde_json::json!([a, id])))
         .collect();
     if let Some(parent) = song_albums_path().parent() {
@@ -824,33 +855,57 @@ fn deezer_json(url: &str) -> Option<Value> {
     serde_json::from_slice(&out.stdout).ok()
 }
 
+fn deezer_search(query: &str) -> Result<Value, NetworkError> {
+    let url = format!("https://api.deezer.com/search?q={}", url_encode(query));
+    // Deezer avisa del límite de consultas con un "error" dentro de una respuesta normal.
+    deezer_json(&url)
+        .filter(|v| v.get("error").is_none())
+        .ok_or(NetworkError)
+}
+
 // ¿en qué álbum salió esta canción? (artista + título -> álbum e id de Deezer)
-fn lookup_song_album(artist: &str, title: &str) -> Option<(String, u64)> {
+fn lookup_song_album(artist: &str, title: &str) -> Result<Option<(String, u64)>, NetworkError> {
     for q in [
         format!("artist:\"{artist}\" track:\"{title}\""),
         format!("{artist} {title}"),
     ] {
-        let Some(v) = deezer_json(&format!(
-            "https://api.deezer.com/search?q={}",
-            url_encode(&q)
-        )) else {
-            continue;
-        };
-        if let Some(alb) = v
-            .get("data")
-            .and_then(|d| d.as_array())
-            .and_then(|a| a.first())
-            .and_then(|f| f.get("album"))
-        {
-            if let (Some(t), Some(id)) = (
-                alb.get("title").and_then(|x| x.as_str()),
-                alb.get("id").and_then(|x| x.as_u64()),
-            ) {
-                return Some((t.to_string(), id));
-            }
+        if let Some(found) = matching_album(&deezer_search(&q)?, artist, title) {
+            return Ok(Some(found));
         }
     }
-    None
+    Ok(None)
+}
+
+// El primer resultado puede ser de otra canción: tienen que coincidir artista y título.
+fn matching_album(json: &Value, artist: &str, title: &str) -> Option<(String, u64)> {
+    json["data"].as_array()?.iter().find_map(|song| {
+        if !same_text(song["artist"]["name"].as_str()?, artist)
+            || !same_text(song["title"].as_str()?, title)
+        {
+            return None;
+        }
+        let album = &song["album"];
+        Some((album["title"].as_str()?.to_string(), album["id"].as_u64()?))
+    })
+}
+
+#[cfg(test)]
+mod deezer_tests {
+    use super::*;
+
+    #[test]
+    fn album_needs_matching_artist_and_title() {
+        let json = serde_json::json!({"data": [
+            {"title": "Otra", "artist": {"name": "Nadie"}, "album": {"title": "Mal", "id": 1}},
+            {"title": "Clair de Lune", "artist": {"name": "Debussy"}, "album": {"title": "Bien", "id": 2}}
+        ]});
+        assert_eq!(
+            matching_album(&json, "Debussy", "Clair de lune"),
+            Some(("Bien".to_string(), 2))
+        );
+        assert_eq!(matching_album(&json, "Queen", "Clair de lune"), None);
+        assert!(!same_text("!!!", "???"));
+    }
 }
 
 // baja la info del álbum (año, género, sello, canciones) y su portada
@@ -1035,6 +1090,8 @@ struct Player {
     repeat: bool,
     mixer: mixer::Mixer,
     updater: updater::Updater,
+    icon_level: usize,
+    tour: Option<usize>,
     volume: f32,
     video_download: Option<Child>,
     video: video::Player,
@@ -1205,6 +1262,8 @@ impl Player {
             repeat: st["repeat"].as_bool().unwrap_or(false),
             mixer: mixer::Mixer::new(st["volume"].as_f64().unwrap_or(0.7).clamp(0., 1.) as f32),
             updater: updater::Updater::default(),
+            icon_level: 0,
+            tour: None,
             volume: st["volume"]
                 .as_f64()
                 .map(|v| (v as f32).clamp(0.0, 1.0))
@@ -1444,7 +1503,8 @@ impl Player {
             font,
             color,
         );
-        let h = if active { 6.0 } else { 4.0 };
+        let grow = motion::toggle(ui.ctx(), resp.id.with("grow"), active, 0.12);
+        let h = 4.0 + 2.0 * grow;
         let track = egui::Rect::from_center_size(bar.center(), egui::vec2(bar.width(), h));
         p.rect_filled(track, h / 2.0, aur::colors().border);
         let x = track.left() + track.width() * frac;
@@ -1452,18 +1512,16 @@ impl Player {
             p.rect_filled(
                 egui::Rect::from_min_max(track.min, egui::pos2(x, track.bottom())),
                 h / 2.0,
-                accent(),
+                aur::colors().accent_bar(),
             );
         }
-        let knob = if active {
-            7.0
-        } else if len > 0.0 {
-            4.5
-        } else {
-            0.0
-        };
+        let knob = if len > 0.0 { 4.5 + 2.5 * grow } else { 0.0 };
         if knob > 0.0 {
-            p.circle_filled(egui::pos2(x, track.center().y), knob, accent());
+            p.circle_filled(
+                egui::pos2(x, track.center().y),
+                knob,
+                aur::colors().accent_bar(),
+            );
         }
     }
 
@@ -1537,11 +1595,21 @@ impl Player {
                 if artist != "Artista desconocido" {
                     continue;
                 }
-                let found = artist_from_deezer(&path)
-                    .map(|(name, _)| name)
-                    .unwrap_or_else(|| "Artista desconocido".into());
-                cache.lock().unwrap().insert(key, found);
-                save_artist_cache(&cache.lock().unwrap());
+                let Ok(found) = artist_from_deezer(&path) else {
+                    thread::sleep(NETWORK_RETRY);
+                    break;
+                };
+                let snapshot = {
+                    let mut c = cache.lock().unwrap();
+                    // En memoria evita repetir la consulta durante esta sesión.
+                    let known = found.is_some();
+                    c.insert(key, found.unwrap_or_else(|| "Artista desconocido".into()));
+                    known.then(|| c.clone())
+                };
+                if let Some(mut snapshot) = snapshot {
+                    snapshot.retain(|_, artist| artist != "Artista desconocido");
+                    save_artist_cache(&snapshot);
+                }
                 thread::sleep(Duration::from_millis(400));
             }
             scanning.store(false, Ordering::Release);
@@ -1665,8 +1733,49 @@ impl Player {
         out.play
     }
 
+    /// Espacio pausa, las flechas adelantan 5 s y Ctrl+F lleva al buscador.
+    fn shortcuts(&mut self, ctx: &egui::Context, current: Option<&Path>) {
+        if self.tour.is_some() {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+            if matches!(self.view, View::Letras | View::Reproductor) {
+                self.view = View::Musica;
+            }
+            ctx.memory_mut(|m| {
+                m.request_focus(egui::Id::new((SEARCH_ID, self.view == View::EnLinea)))
+            });
+            return;
+        }
+        // Mientras se escribe, las teclas son del campo de texto.
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        let (space, left, right) = ctx.input(|i| {
+            let plain = i.modifiers.is_none();
+            (
+                plain && i.key_pressed(egui::Key::Space),
+                plain && i.key_pressed(egui::Key::ArrowLeft),
+                plain && i.key_pressed(egui::Key::ArrowRight),
+            )
+        });
+        if space {
+            self.toggle_playback(current);
+        }
+        if left != right && self.mixer.active && !self.mixer.loading {
+            self.audio_cmd(vec![
+                Value::from("seek"),
+                Value::from(if right { 5 } else { -5 }),
+                Value::from("relative"),
+            ]);
+        }
+    }
+
     // ---------- artistas y álbumes ----------
 }
+
+/// Buscador de la barra superior, para poder enfocarlo con el teclado.
+const SEARCH_ID: &str = "layer-search";
 
 impl eframe::App for Player {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1695,6 +1804,18 @@ impl eframe::App for Player {
         }
         self.frame_covers.clear();
         self.aur.theme.update(ctx);
+        motion::set(ctx, self.aur.theme.motion);
+        let level = logo::lit(self.songs.len());
+        if self.icon_level != level {
+            self.icon_level = level;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(logo::icon(
+                level,
+            )))));
+        }
+        // La primera vez el tutorial se abre solo.
+        if !self.aur.tutorial_seen && self.tour.is_none() {
+            self.start_tour();
+        }
         self.poll_online(ctx);
         let in_lyrics = matches!(self.view, View::Letras | View::Reproductor);
         if !in_lyrics
@@ -1760,6 +1881,7 @@ impl eframe::App for Player {
             })
         };
 
+        self.shortcuts(ctx, current.as_deref());
         self.sync_audio_state(current.as_deref());
 
         // la letra se busca sola cuando cambia la canción
@@ -1833,8 +1955,17 @@ impl eframe::App for Player {
         self.aur_shell(ctx, current.clone(), now.clone(), playing);
         self.queue_window(ctx);
         self.import_window(ctx);
+        if self.aur.auto_update
+            && !self.aur.offline
+            && !self.updater.auto_started
+            && matches!(self.updater.state, updater::UpdateState::Idle)
+        {
+            self.updater.auto_started = true;
+            self.updater.check_now();
+        }
         self.updater.poll();
         self.updater_window(ctx);
+        self.tour_window(ctx);
 
         // ----- ventana: nueva playlist para una canción -----
         if let Some(p) = self.new_pl_for.clone() {
@@ -2094,6 +2225,8 @@ fn run() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1240.0, 820.0])
             .with_min_inner_size([760.0, 600.0])
+            .with_title("Layer")
+            .with_icon(logo::icon(logo::lit(0)))
             .with_app_id("layer"),
         ..Default::default()
     };

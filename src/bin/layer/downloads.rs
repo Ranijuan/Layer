@@ -223,10 +223,11 @@ impl Downloader {
         });
     }
 
-    pub(super) fn music_form(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn music_form(&mut self, ui: &mut egui::Ui, start_open: bool) {
         let open = std::mem::take(&mut self.open_search);
         egui::CollapsingHeader::new("Agregar música")
             .id_salt("aur-download-form")
+            .default_open(start_open)
             .open(open.then_some(true))
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
@@ -410,7 +411,7 @@ impl Downloader {
         if let Some(id) = to_dl {
             self.start_download(format!("https://www.youtube.com/watch?v={id}"));
         }
-        egui::CollapsingHeader::new("Terminal")
+        egui::CollapsingHeader::new("Detalles técnicos")
             .default_open(false)
             .show(ui, |ui| {
                 for l in self.log.lock().unwrap().iter().rev().take(8).rev() {
@@ -483,7 +484,7 @@ mod tests {
                 ..Default::default()
             };
             let output = ctx.run(input, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| d.music_form(ui));
+                egui::CentralPanel::default().show(ctx, |ui| d.music_form(ui, false));
             });
             if frame == 2 {
                 for text in ["Better Together", "Buscar"] {
