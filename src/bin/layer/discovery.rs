@@ -21,31 +21,60 @@ impl Player {
         });
     }
 
+    fn first_online_search(&mut self, ui: &mut Ui) {
+        let width = ui.available_width().min(570.);
+        let offset = (ui.available_width() - width) / 2.;
+        ui.add_space(((ui.available_height() - 220.) * 0.35).max(0.));
+        ui.horizontal(|ui| {
+            ui.add_space(offset);
+            egui::Frame::none()
+                .fill(colors().white)
+                .rounding(22.)
+                .inner_margin(egui::Margin::same(24.))
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width((width - 60.).max(240.));
+                        ui.label(egui::RichText::new("En línea  ·  YouTube").color(colors().body));
+                        ui.add_space(6.);
+                        ui.label(
+                            egui::RichText::new("Busca tu primera canción").font(semibold(25.)),
+                        );
+                        ui.label(
+                            "Escribe un título o artista. Luego pulsa Escuchar en los resultados.",
+                        );
+                        ui.add_space(14.);
+                        ui.horizontal(|ui| self.search_bar(ui, true, ui.available_width()));
+                        ui.add_space(8.);
+                        ui.label(
+                            egui::RichText::new(
+                                "¿Ya tienes canciones en el equipo? Abre Mi música.",
+                            )
+                            .color(colors().body),
+                        );
+                    });
+                });
+        });
+    }
+
     pub(super) fn online_results(&mut self, ui: &mut Ui) {
         if self.aur.offline {
+            return;
+        }
+        if !self.aur.searched_online {
+            self.first_online_search(ui);
             return;
         }
         let tracks = self.online.search.search_results();
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("En línea").font(semibold(29.)));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .add_enabled(
-                        !self.filter.trim().is_empty(),
-                        egui::Button::new(
-                            egui::RichText::new("Buscar")
-                                .font(semibold(14.))
-                                .color(colors().on_accent),
-                        )
-                        .fill(accent())
-                        .rounding(20.)
-                        .min_size(vec2(98., 40.)),
-                    )
-                    .clicked()
-                {
-                    self.online_search(ui.ctx());
+            if self.online.stream.is_some() {
+                if self.mixer.loading {
+                    ui.spinner();
+                    ui.label("Conectando al audio…");
+                } else if !self.mixer.active && ui.button("Reintentar audio").clicked() {
+                    self.retry_online();
                 }
-            });
+            }
         });
         if let Some(label) = self.mixer.imports.hint().map(str::to_owned) {
             ui.horizontal(|ui| {

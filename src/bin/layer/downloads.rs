@@ -42,7 +42,7 @@ pub(super) struct Downloader {
     active_query: String,
     thumb_tx: mpsc::Sender<(u64, String, egui::ColorImage)>,
     thumb_rx: mpsc::Receiver<(u64, String, egui::ColorImage)>,
-    thumbs: HashMap<String, egui::TextureHandle>,
+    thumbs: HashMap<String, (Arc<egui::ColorImage>, Option<egui::TextureHandle>)>,
     pub(super) appearance: Option<aur::State>,
     log: Arc<Mutex<Vec<String>>>,
     progress: Arc<Mutex<(u32, u32)>>,
@@ -97,7 +97,14 @@ impl Downloader {
         self.status.lock().unwrap().clone()
     }
     pub(super) fn thumb(&self, id: &str) -> Option<egui::TextureHandle> {
-        self.thumbs.get(id).cloned()
+        self.thumbs.get(id)?.1.clone()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn clear_textures(&mut self) {
+        for (_, texture) in self.thumbs.values_mut() {
+            *texture = None;
+        }
     }
 
     pub(super) fn cancel_search(&mut self) {
@@ -237,15 +244,17 @@ impl Downloader {
                     self.thumbs
                         .retain(|id, _| current.iter().any(|t| &t.id == id));
                 }
-                self.thumbs.insert(
-                    id.clone(),
-                    ui.ctx().load_texture(
-                        format!("search-{id}"),
-                        image,
-                        egui::TextureOptions::LINEAR,
-                    ),
-                );
+                self.thumbs.insert(id, (Arc::new(image), None));
             }
+        }
+        for (id, (image, texture)) in &mut self.thumbs {
+            texture.get_or_insert_with(|| {
+                ui.ctx().load_texture(
+                    format!("search-{id}"),
+                    image.clone(),
+                    egui::TextureOptions::LINEAR,
+                )
+            });
         }
     }
     fn ui_download(&mut self, ui: &mut egui::Ui) {
@@ -340,7 +349,7 @@ impl Downloader {
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
                                 ui.horizontal(|ui| {
-                                    if let Some(tex) = self.thumbs.get(&track.id) {
+                                    if let Some(tex) = self.thumb(&track.id) {
                                         ui.add(
                                             egui::Image::new(egui::load::SizedTexture::new(
                                                 tex.id(),

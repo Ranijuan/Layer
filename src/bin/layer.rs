@@ -27,6 +27,9 @@ mod catalog;
 mod engine;
 #[path = "layer/imports.rs"]
 mod imports;
+#[cfg(target_os = "linux")]
+#[path = "layer/linux.rs"]
+mod linux;
 #[path = "layer/lyrics.rs"]
 mod lyrics;
 #[cfg(test)]
@@ -994,7 +997,6 @@ struct RowOut {
     play: bool,
     toggle: Option<String>,
     new_pl: bool,
-    delete: bool,
 }
 
 fn needs_instrumental_video_status(status: &str) -> bool {
@@ -1018,6 +1020,8 @@ enum VideoEvent {
 //  PLAYER
 // =====================================================
 struct Player {
+    #[cfg(target_os = "linux")]
+    quit_requested: bool,
     instance_lock: Option<fs::File>,
     restart: Option<Command>,
     aur: aur::State,
@@ -1042,7 +1046,6 @@ struct Player {
     now: Arc<Mutex<String>>,
     now_album: Arc<Mutex<String>>,
     now_path: Arc<Mutex<Option<PathBuf>>>,
-    confirm: Option<PathBuf>,
     gfilter: String,
     metadata: Arc<Mutex<catalog::Catalog>>,
     metadata_scanning: Arc<AtomicBool>,
@@ -1054,9 +1057,6 @@ struct Player {
     new_pl_name: String,
     confirm_pl: bool,
     last_scan: Instant,
-    duplicate_groups: Vec<Vec<PathBuf>>,
-    pending_delete: Option<Vec<PathBuf>>,
-    dup_one: Option<PathBuf>,
     msg: Option<(bool, String)>,
     covers: HashMap<PathBuf, artwork::Cover>,
     frame_covers: Vec<egui::TextureHandle>,
@@ -1190,6 +1190,8 @@ impl Player {
         let (lyrics_tx, lyrics_rx) = mpsc::channel();
         let (video_events_tx, video_events_rx) = mpsc::channel();
         let mut me = Self {
+            #[cfg(target_os = "linux")]
+            quit_requested: false,
             instance_lock: None,
             restart: None,
             aur: aur::State::load(),
@@ -1217,7 +1219,6 @@ impl Player {
             now,
             now_album,
             now_path,
-            confirm: None,
             gfilter: String::new(),
             metadata: Arc::new(Mutex::new(tags)),
             metadata_scanning: Arc::new(AtomicBool::new(false)),
@@ -1229,9 +1230,6 @@ impl Player {
             new_pl_name: String::new(),
             confirm_pl: false,
             last_scan: Instant::now(),
-            duplicate_groups: Vec::new(),
-            pending_delete: None,
-            dup_one: None,
             msg: None,
             covers: HashMap::new(),
             frame_covers: Vec::new(),
@@ -1311,6 +1309,31 @@ impl Player {
         if json != self.last_saved_json {
             write_atomic(&state_path(), &json);
             self.last_saved_json = json;
+        }
+    }
+
+    fn apply_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0.0, 1.0);
+        self.vol_changed_at = Instant::now();
+        self.audio_cmd(vec![
+            "set_property".into(),
+            "volume".into(),
+            (self.volume * 100.0).into(),
+        ]);
+    }
+
+    fn sync_audio_state(&mut self, current: Option<&Path>) {
+        if self.vol_changed_at.elapsed() > Duration::from_secs(2) {
+            if let Some(v) = *self.real_volume.lock().unwrap() {
+                let v = v.clamp(0.0, 1.0);
+                if (v - self.volume).abs() > 0.015 {
+                    self.volume = v;
+                }
+            }
+        }
+        if self.last_save.elapsed() > Duration::from_secs(2) {
+            self.last_save = Instant::now();
+            self.save_state(current);
         }
     }
 
@@ -1399,6 +1422,8 @@ impl Player {
         let shown = if len > 0.0 { frac * len } else { 0.0 };
         let total = if len > 0.0 {
             fmt_clock(len)
+        } else if let Some(seconds) = self.online.stream.as_ref().and_then(|s| s.track.duration) {
+            fmt_clock(seconds as f32)
         } else {
             "--:--".to_string()
         };
@@ -1637,35 +1662,7 @@ impl Player {
             self.new_pl_for = Some(p.to_path_buf());
             self.new_pl_name.clear();
         }
-        if out.delete {
-            self.confirm = Some(p.to_path_buf());
-        }
         out.play
-    }
-
-    fn delete_files(&mut self, paths: &[PathBuf]) {
-        let mut ok = 0;
-        let mut errors = Vec::new();
-        for p in paths {
-            if !p.exists() {
-                errors.push(format!("{}: ya no existe", file_name(p)));
-                continue;
-            }
-            match fs::remove_file(p) {
-                Ok(_) => ok += 1,
-                Err(e) => errors.push(format!("{}: {}", file_name(p), e)),
-            }
-        }
-        self.songs = list_songs();
-        self.duplicate_groups = find_dup_groups(&self.songs);
-        self.msg = Some(if errors.is_empty() {
-            (true, format!("Borrados {ok} archivos."))
-        } else {
-            (
-                false,
-                format!("Borrados {ok}. No pude borrar:\n{}", errors.join("\n")),
-            )
-        });
     }
 
     // ---------- artistas y álbumes ----------
@@ -1763,20 +1760,7 @@ impl eframe::App for Player {
             })
         };
 
-        // el volumen real de mpv (por si lo cambiaste con las teclas Fn): la barra lo sigue
-        if self.vol_changed_at.elapsed() > Duration::from_secs(2) {
-            if let Some(v) = *self.real_volume.lock().unwrap() {
-                let v = v.clamp(0.0, 1.0);
-                if (v - self.volume).abs() > 0.015 {
-                    self.volume = v;
-                }
-            }
-        }
-        // memoria: volumen, canción y minuto
-        if self.last_save.elapsed() > Duration::from_secs(2) {
-            self.last_save = Instant::now();
-            self.save_state(current.as_deref());
-        }
+        self.sync_audio_state(current.as_deref());
 
         // la letra se busca sola cuando cambia la canción
         if in_lyrics && (!now.is_empty() || current.is_some()) && !self.mixer.loading {
@@ -1851,35 +1835,6 @@ impl eframe::App for Player {
         self.import_window(ctx);
         self.updater.poll();
         self.updater_window(ctx);
-
-        // ----- ventana: borrar canción -----
-        if let Some(p) = self.confirm.clone() {
-            let mut yes = false;
-            let mut no = false;
-            egui::Window::new("¿Borrar canción?")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(song_name(&p));
-                    ui.label("Se borra el archivo del disco.");
-                    ui.horizontal(|ui| {
-                        if ui.button("Sí, borrar").clicked() {
-                            yes = true;
-                        }
-                        if ui.button("Cancelar").clicked() {
-                            no = true;
-                        }
-                    });
-                });
-            if yes {
-                self.delete_files(std::slice::from_ref(&p));
-                self.confirm = None;
-            }
-            if no {
-                self.confirm = None;
-            }
-        }
 
         // ----- ventana: nueva playlist para una canción -----
         if let Some(p) = self.new_pl_for.clone() {
@@ -2070,6 +2025,14 @@ fn renderer() -> eframe::Renderer {
 
 fn run() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(target_os = "linux")]
+    if args.iter().any(|a| a == "--quit") {
+        if let Err(error) = linux::request("Quit") {
+            log_line(&format!("No se pudo cerrar Layer: {error}"));
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     if let Some(index) = args.iter().position(|a| a == "--revisar-letras") {
         std::env::set_var("LAYER_BATCH_LETRAS", "1");
         let limit = args.get(index + 1).and_then(|s| s.parse::<usize>().ok());
@@ -2114,6 +2077,10 @@ fn run() -> eframe::Result<()> {
     };
     if lock.is_none() {
         log_line("Layer ya está abierto.");
+        #[cfg(target_os = "linux")]
+        if let Err(error) = linux::request("Raise") {
+            log_line(&format!("No se pudo recuperar la ventana: {error}"));
+        }
         if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
             let _ = Command::new("hyprctl")
                 .args(["dispatch", "hl.dsp.focus({window=\"class:^(layer)$\"})"])
@@ -2130,67 +2097,63 @@ fn run() -> eframe::Result<()> {
             .with_app_id("layer"),
         ..Default::default()
     };
+    let create = move |cc: &eframe::CreationContext<'_>| {
+        let mut player = Player::new();
+        player.instance_lock = lock;
+        if !player.aur.offline
+            && !player.aur.searched_online
+            && player.songs.is_empty()
+            && player.mixer.queue.tracks.is_empty()
+            && std::env::var_os("LAYER_VIEW").is_none()
+        {
+            player.view = View::EnLinea;
+        }
+        match std::env::var("LAYER_VIEW").ok().as_deref() {
+            Some("en-linea") if !player.aur.offline => player.view = View::EnLinea,
+            Some(v) if v.starts_with("en-linea:") && !player.aur.offline => {
+                player.filter = v["en-linea:".len()..].to_string();
+                player.online_search(&cc.egui_ctx);
+            }
+            Some("biblioteca") => player.view = View::Biblioteca,
+            Some("cola") => {
+                player.view = View::Biblioteca;
+                player.mixer.open = true;
+            }
+            Some("importar") => {
+                player.view = View::Biblioteca;
+                player.mixer.imports.open = true;
+            }
+            Some("artistas") => player.view = View::Artistas,
+            Some("albumes") => player.view = View::Albumes,
+            Some("descargas") => player.view = View::Descargas,
+            Some("reproductor") => player.view = View::Reproductor,
+            Some(v) if v.starts_with("artista:") => {
+                player.view = View::Artista(v["artista:".len()..].to_string())
+            }
+            Some(v) if v.starts_with("album:") => {
+                if let Some((a, b)) = v["album:".len()..].split_once('|') {
+                    player.view = View::Album(a.to_string(), b.to_string());
+                }
+            }
+            _ => {}
+        }
+        if std::env::var("LAYER_VIEW").ok().as_deref() == Some("letras") {
+            player.open_lyrics();
+        }
+        player
+    };
+    #[cfg(target_os = "linux")]
+    return linux::run(options, create);
+    #[cfg(not(target_os = "linux"))]
     eframe::run_native(
         "layer",
         options,
         Box::new(move |cc| {
             theme(&cc.egui_ctx);
             configure_fonts(&cc.egui_ctx);
-            let mut player = Player::new();
-            player.instance_lock = lock;
-            match std::env::var("LAYER_VIEW").ok().as_deref() {
-                Some("en-linea") if !player.aur.offline => player.view = View::EnLinea,
-                Some(v) if v.starts_with("en-linea:") && !player.aur.offline => {
-                    player.filter = v["en-linea:".len()..].to_string();
-                    player.online_search(&cc.egui_ctx);
-                }
-                Some("biblioteca") => player.view = View::Biblioteca,
-                Some("cola") => {
-                    player.view = View::Biblioteca;
-                    player.mixer.open = true;
-                }
-                Some("importar") => {
-                    player.view = View::Biblioteca;
-                    player.mixer.imports.open = true;
-                }
-                Some("artistas") => player.view = View::Artistas,
-                Some("albumes") => player.view = View::Albumes,
-                Some("descargas") => player.view = View::Descargas,
-                Some("reproductor") => player.view = View::Reproductor,
-                Some(v) if v.starts_with("artista:") => {
-                    player.view = View::Artista(v["artista:".len()..].to_string())
-                }
-                Some(v) if v.starts_with("album:") => {
-                    if let Some((a, b)) = v["album:".len()..].split_once('|') {
-                        player.view = View::Album(a.to_string(), b.to_string());
-                    }
-                }
-                _ => {}
-            }
-            if std::env::var("LAYER_VIEW").ok().as_deref() == Some("letras") {
-                player.open_lyrics();
-            }
-            Ok(Box::new(player))
+            Ok(Box::new(create(cc)))
         }),
     )
-}
-
-fn norm_name(p: &PathBuf) -> String {
-    let mut s = song_name(p).to_lowercase();
-    for t in ["mp3m", ".mp3", "mp3", "(1)", "(2)", "(3)", "copia", "copy"] {
-        s = s.replace(t, "");
-    }
-    s.chars().filter(|c| c.is_alphanumeric()).collect()
-}
-
-fn find_dup_groups(songs: &[PathBuf]) -> Vec<Vec<PathBuf>> {
-    let mut m: HashMap<String, Vec<PathBuf>> = Default::default();
-    for p in songs {
-        m.entry(norm_name(p)).or_default().push(p.clone());
-    }
-    let mut groups: Vec<Vec<PathBuf>> = m.into_values().filter(|v| v.len() > 1).collect();
-    groups.sort_by_key(|g| song_name(&g[0]).to_lowercase());
-    groups
 }
 
 #[cfg(test)]
@@ -2209,44 +2172,6 @@ mod video_tests {
         assert!(!needs_instrumental_video_status("Buscando…"));
         assert!(!needs_instrumental_video_status("Sin conexión"));
         assert!(!needs_instrumental_video_status("Error de conexión"));
-    }
-}
-
-#[cfg(test)]
-mod dup_tests {
-    use super::*;
-
-    #[test]
-    fn dup_groups_three_copies() {
-        let songs: Vec<PathBuf> = [
-            "Tema.mp3",
-            "Tema (1).mp3",
-            "Tema copia.mp3",
-            "Otra cancion.mp3",
-        ]
-        .iter()
-        .map(|n| PathBuf::from("/tmp/layer-test/Music").join(n))
-        .collect();
-        let groups = find_dup_groups(&songs);
-        // un solo grupo con las 3 copias; la canción distinta no entra
-        assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].len(), 3);
-        // sin rutas repetidas dentro del grupo ni en dos grupos
-        let mut all: Vec<&PathBuf> = groups.iter().flatten().collect();
-        let n = all.len();
-        all.sort();
-        all.dedup();
-        assert_eq!(all.len(), n);
-        assert!(!groups[0].iter().any(|p| p.ends_with("Otra cancion.mp3")));
-    }
-
-    #[test]
-    fn dup_groups_none_when_all_different() {
-        let songs: Vec<PathBuf> = ["A.mp3", "B.mp3", "C.mp3"]
-            .iter()
-            .map(PathBuf::from)
-            .collect();
-        assert!(find_dup_groups(&songs).is_empty());
     }
 }
 

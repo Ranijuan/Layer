@@ -8,7 +8,7 @@ impl Player {
         p: &PathBuf,
         subtitle: &str,
         current: bool,
-        can_delete: bool,
+        show_file_size: bool,
     ) -> RowOut {
         let mut out = RowOut::default();
         let width = ui.available_width();
@@ -58,7 +58,7 @@ impl Player {
         let text_rect = egui::Rect::from_min_max(
             egui::pos2(cover_rect.right() + 10.0, rect.top() + 8.0),
             egui::pos2(
-                rect.right() - if can_delete { 210.0 } else { 122.0 },
+                rect.right() - if show_file_size { 210.0 } else { 122.0 },
                 rect.bottom() - 4.0,
             ),
         );
@@ -91,7 +91,7 @@ impl Player {
         );
         let mut like_ui = ui.new_child(egui::UiBuilder::new().max_rect(like_rect));
         self.aur_like(&mut like_ui, p);
-        if can_delete {
+        if show_file_size {
             let size = fs::metadata(p)
                 .map(|m| human_size(m.len()))
                 .unwrap_or_default();
@@ -170,13 +170,6 @@ impl Player {
                 out.new_pl = true;
                 ui.close_menu();
             }
-            if can_delete {
-                ui.separator();
-                if ui.button("✖  Borrar archivo…").clicked() {
-                    out.delete = true;
-                    ui.close_menu();
-                }
-            }
         });
         out
     }
@@ -195,89 +188,6 @@ impl Player {
                 }
             });
         }
-    }
-
-    // ---------- vista: música ----------
-    pub(super) fn ui_duplicates(&mut self, ui: &mut egui::Ui) {
-        if self.duplicate_groups.is_empty() {
-            return;
-        }
-        let groups = self.duplicate_groups.clone();
-        let extras: Vec<PathBuf> = groups
-            .iter()
-            .flat_map(|g| g.iter().skip(1).cloned())
-            .collect();
-        egui::Frame::group(ui.style())
-            .fill(egui::Color32::from_rgb(43, 31, 34))
-            .rounding(egui::Rounding::same(12.0))
-            .inner_margin(egui::Margin::same(10.0))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(format!("{} grupos repetidos", groups.len()))
-                            .strong()
-                            .color(accent()),
-                    );
-                    if ui.button("Borrar todas las copias extra").clicked() {
-                        self.pending_delete = Some(extras.clone());
-                    }
-                });
-                if let Some(paths) = self.pending_delete.clone() {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(255, 190, 150),
-                        format!(
-                            "¿Borrar {} archivos? Se queda la primera copia de cada grupo.",
-                            paths.len()
-                        ),
-                    );
-                    ui.horizontal(|ui| {
-                        if ui.button("Sí, borrar").clicked() {
-                            self.delete_files(&paths);
-                            self.pending_delete = None;
-                        }
-                        if ui.button("Cancelar").clicked() {
-                            self.pending_delete = None;
-                        }
-                    });
-                }
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .max_height(260.0)
-                    .id_salt("repetidos")
-                    .show(ui, |ui| {
-                        for group in &groups {
-                            ui.label(egui::RichText::new(song_name(&group[0])).strong());
-                            for (k, p) in group.iter().enumerate() {
-                                ui.horizontal(|ui| {
-                                    let size = fs::metadata(p)
-                                        .map(|m| human_size(m.len()))
-                                        .unwrap_or_default();
-                                    ui.label(format!("{}  ·  {}", file_name(p), size));
-                                    if k == 0 {
-                                        ui.label(
-                                            egui::RichText::new("(se queda)")
-                                                .small()
-                                                .color(egui::Color32::from_rgb(160, 230, 170)),
-                                        );
-                                    }
-                                    if self.dup_one.as_ref() == Some(p) {
-                                        if ui.button("Sí, borrar").clicked() {
-                                            self.delete_files(std::slice::from_ref(p));
-                                            self.dup_one = None;
-                                        }
-                                        if ui.button("No").clicked() {
-                                            self.dup_one = None;
-                                        }
-                                    } else if ui.small_button("Borrar").clicked() {
-                                        self.dup_one = Some(p.clone());
-                                    }
-                                });
-                            }
-                            ui.add_space(6.0);
-                        }
-                    });
-            });
     }
 
     // ---------- vista: biblioteca ----------

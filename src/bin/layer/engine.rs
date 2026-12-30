@@ -82,9 +82,11 @@ impl Engine {
             opts["ytdl-format"] = format.into();
             opts["ytdl-raw-options"] = args.into();
         }
-        let _ = self.tx.send(
-            json!({"command":["loadfile",source,"replace",-1,opts],"request_id":self.generation}),
-        );
+        // mpv 0.38 insertó «index» antes de «options». Por nombre sirve también en 0.37.
+        let _ = self.tx.send(json!({
+            "command": {"name":"loadfile", "url":source, "flags":"replace", "options":opts},
+            "request_id": self.generation,
+        }));
         self.command(vec!["set_property".into(), "pause".into(), paused.into()]);
     }
     pub fn stop(&mut self) {
@@ -342,6 +344,76 @@ fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn load_names_options_and_preserves_request_order() {
+        let (tx, rx) = mpsc::channel();
+        let mut engine = Engine {
+            tx,
+            events: mpsc::channel().1,
+            generation: 0,
+            worker: None,
+        };
+        engine.load("Música con espacios.mp3", 0.25, true, false, false);
+        engine.load("https://example.invalid/audio", 0., false, true, true);
+        let messages: Vec<_> = rx.try_iter().collect();
+        assert_eq!(messages.len(), 4);
+        assert_eq!(messages[0]["request_id"], 1);
+        assert_eq!(
+            messages[0]["command"],
+            json!({"name":"loadfile","url":"Música con espacios.mp3","flags":"replace",
+                   "options":{"start":"0.250"}})
+        );
+        assert_eq!(
+            messages[1]["command"],
+            json!(["set_property", "pause", true])
+        );
+        assert_eq!(messages[2]["request_id"], 2);
+        let opts = &messages[2]["command"]["options"];
+        assert_eq!(opts["ytdl-format"], "bestaudio/best");
+        assert!(opts["ytdl-raw-options"].is_string());
+        assert_eq!(
+            messages[3]["command"],
+            json!(["set_property", "pause", false])
+        );
+    }
+
+    #[test]
+    fn last_load_advances_and_finishes_on_the_same_engine() {
+        let pid = std::process::id();
+        #[cfg(windows)]
+        let path = PathBuf::from(format!(r"\\.\pipe\layer-load-{pid}"));
+        #[cfg(unix)]
+        let path = std::env::temp_dir().join(format!("load-{pid}.sock"));
+        let mut engine = Engine::start(0., path.clone());
+        wait_for_socket(&engine, &path);
+        let tone = "av://lavfi:sine=frequency=440:duration=1.5";
+        engine.load(tone, 0., true, false, false);
+        engine.load(tone, 0., false, false, false);
+        let last = engine.generation;
+        let limit = Instant::now() + Duration::from_secs(8);
+        let mut advanced = false;
+        loop {
+            let remaining = limit.saturating_duration_since(Instant::now());
+            match engine
+                .events
+                .recv_timeout(remaining)
+                .expect("sin fin de pista")
+            {
+                Event::State(seq, state) if seq == last => {
+                    advanced |= state.playing && state.position > 0.;
+                }
+                Event::End(seq, error) if seq == last => {
+                    assert!(!error && advanced, "mpv no reprodujo la última carga");
+                    break;
+                }
+                Event::Failed(error) => panic!("mpv: {error}"),
+                _ => {}
+            }
+        }
+        engine.shutdown();
+        assert!(playback::IpcStream::connect(&path).is_err());
+    }
 
     #[test]
     fn free_lock_allows_start_with_an_unrelated_mpv() {

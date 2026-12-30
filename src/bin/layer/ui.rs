@@ -90,6 +90,7 @@ pub(super) struct State {
     recent_order: bool,
     album_list: bool,
     pub offline: bool,
+    pub searched_online: bool,
     pub theme: themes::Manager,
     pub video_tracks: HashSet<String>,
     pub audio_only: HashSet<String>,
@@ -132,6 +133,7 @@ impl State {
             recent_order: true,
             album_list: false,
             offline: saved["offline"].as_bool().unwrap_or(false),
+            searched_online: saved["searched_online"].as_bool().unwrap_or(false),
             theme,
             video_tracks: strings("video_tracks"),
             audio_only: strings("audio_only"),
@@ -155,6 +157,7 @@ impl State {
             "favorites": self.favorites,
             "followed": self.followed,
             "offline": self.offline,
+            "searched_online": self.searched_online,
             "theme": self.theme.mode.key(),
             "accent": self.theme.accent,
             "video_tracks": self.video_tracks,
@@ -402,11 +405,24 @@ impl Player {
             self.aur.scanned_at = Instant::now();
         }
         let expanded = matches!(self.view, View::Letras | View::Reproductor);
-        egui::TopBottomPanel::bottom("aur-player")
+        let online = self.view == View::EnLinea;
+        let panel = if online {
+            egui::TopBottomPanel::top("online-player")
+        } else {
+            egui::TopBottomPanel::bottom("aur-player")
+        };
+        let surface = if online {
+            colors()
+                .white
+                .lerp_to_gamma(accent(), if colors().dark { 0.09 } else { 0.16 })
+        } else {
+            colors().white
+        };
+        panel
             .exact_height(104.0)
             .frame(
                 egui::Frame::none()
-                    .fill(colors().white)
+                    .fill(surface)
                     .stroke(egui::Stroke::new(1.0_f32, colors().border))
                     .inner_margin(egui::Margin::symmetric(20.0, 12.0)),
             )
@@ -504,7 +520,10 @@ impl Player {
                 egui::vec2(58., 58.),
             );
             self.aur_cover(ui, cover, current, "Layer");
-            let details = self.aur_track_details(current, now);
+            let mut details = self.aur_track_details(current, now);
+            if self.view == View::EnLinea && self.online.stream.is_none() && current.is_none() {
+                details.title = "Elige una canción".into();
+            }
             let label = egui::Rect::from_min_max(
                 egui::pos2(cover.right() + 14., area.center().y - 21.),
                 egui::pos2(controls.left() - 14., area.center().y + 21.),
@@ -532,8 +551,8 @@ impl Player {
                         egui::RichText::new(if let Some(s) = &self.online.stream {
                             format!(
                                 "{} · {}",
-                                if s.ready {
-                                    "En línea"
+                                if s.ready && playing {
+                                    "Sonando"
                                 } else if self.mixer.loading && s.slow() {
                                     "Conexión lenta"
                                 } else if self.mixer.loading {
@@ -597,9 +616,10 @@ impl Player {
             self.progress_row(ui, controls.width().min(720.0), playing);
         });
         {
+            let side_width = (area.right() - controls.right() - 8.).clamp(185., 282.);
             let right = egui::Rect::from_min_size(
-                egui::pos2(area.right() - 194., start.y + 5.),
-                egui::vec2(194., 70.),
+                egui::pos2(area.right() - side_width, start.y + 5.),
+                egui::vec2(side_width, 70.),
             );
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(right));
             child.spacing_mut().item_spacing.y = 3.0;
@@ -625,9 +645,14 @@ impl Player {
                     updater::UpdateState::ReadyToRestart(v) => format!("Reiniciar v{v}"),
                     _ => format!("v{}", updater::installed_version()),
                 };
+                let version_hint = if cfg!(target_os = "linux") {
+                    "Versión, actualizaciones y salir de Layer (Ctrl+Q)"
+                } else {
+                    "Versión y actualizaciones de Layer"
+                };
                 if ui
                     .button(update_label)
-                    .on_hover_text("Versión y actualizaciones de Layer")
+                    .on_hover_text(version_hint)
                     .clicked()
                 {
                     self.updater.open = true;
@@ -641,25 +666,27 @@ impl Player {
                     self.aur_like(ui, path);
                 }
             });
-            child.spacing_mut().slider_width = right.width().min(177.0);
+            child.spacing_mut().slider_width = right.width() - 52.;
             child.visuals_mut().widgets.inactive.bg_fill = colors().border;
             child.visuals_mut().widgets.hovered.bg_fill = colors().muted;
-            if child
-                .add(
-                    egui::Slider::new(&mut self.volume, 0.0..=1.0)
-                        .show_value(false)
-                        .trailing_fill(true),
-                )
-                .on_hover_text("Volumen")
-                .changed()
-            {
-                self.vol_changed_at = Instant::now();
-                self.audio_cmd(vec![
-                    Value::from("set_property"),
-                    Value::from("volume"),
-                    Value::from(self.volume * 100.0),
-                ]);
-            }
+            child.horizontal(|child| {
+                if child
+                    .add(
+                        egui::Slider::new(&mut self.volume, 0.0..=1.0)
+                            .show_value(false)
+                            .trailing_fill(true),
+                    )
+                    .on_hover_text("Volumen")
+                    .changed()
+                {
+                    self.apply_volume(self.volume);
+                }
+                child.label(
+                    egui::RichText::new(format!("{:.0}%", self.volume * 100.))
+                        .size(12.)
+                        .color(colors().body),
+                );
+            });
         }
         ui.allocate_space(egui::vec2(w, 78.0));
     }
@@ -788,19 +815,7 @@ impl Player {
                     self.shuffle_queue();
                 }
             });
-            egui::CollapsingHeader::new("Herramientas de biblioteca").show(ui, |ui| {
-                if ui.button("Buscar repetidos").clicked() {
-                    self.duplicate_groups = find_dup_groups(&self.songs);
-                    self.pending_delete = None;
-                    self.dup_one = None;
-                    self.msg = Some((
-                        true,
-                        format!("{} grupos repetidos", self.duplicate_groups.len()),
-                    ));
-                }
-                self.show_msg(ui);
-                self.ui_duplicates(ui);
-            });
+            self.show_msg(ui);
         }
         let filter = self.gfilter.to_lowercase();
         if self.aur.library_filter == 1
