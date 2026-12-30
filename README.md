@@ -18,7 +18,7 @@ Lista completa en el [Changelog](CHANGELOG.md).
 | Plataforma | Descarga | Notas |
 | --- | --- | --- |
 | **Arch Linux (x86_64)** | [`Layer-Linux-x86_64.tar.gz`](https://github.com/Ranijuan/Layer/releases/download/v0.5.1/Layer-Linux-x86_64.tar.gz) | Requiere `mpv`, `ffmpeg`, `yt-dlp` y `curl` |
-| **Ubuntu 24.04 LTS (amd64)** | [Descargar RC3 .deb](https://github.com/Ranijuan/Layer/releases/download/colaborador-rc3-20261230/layer_0.5.1.rc3-1noble1_amd64.deb) | Experimental; instalación y apertura en CI |
+| **Ubuntu 24.04 LTS (amd64)** | [Descargar RC3 .deb](https://github.com/Ranijuan/Layer/releases/download/colaborador-rc3-20261230/layer_0.5.1.rc3-1noble1_amd64.deb) | Experimental; CI y pruebas nativas en VM Ubuntu 24.04 |
 | **Linux RC3 (x86_64)** | [Descargar tar.gz](https://github.com/Ranijuan/Layer/releases/download/colaborador-rc3-20261230/Layer-Linux-x86_64-RC3.tar.gz) | Experimental; dependencias del sistema |
 | **Windows 10 / 11 (x64)** | [`Layer-Windows-x64.zip`](https://github.com/Ranijuan/Layer/releases/download/v0.5.1/Layer-Windows-x64.zip) | Portable, experimental |
 
@@ -77,11 +77,21 @@ echo 'e81ae4f4db943a73b29480e7c694e7d486241101a741649678cd22f5dab66c34  layer_0.
 
 [Notas, código y hashes del prelanzamiento](https://github.com/Ranijuan/Layer/releases/tag/colaborador-rc3-20261230). Solo Ubuntu 24.04 LTS amd64. Para desinstalar: `sudo apt remove layer`. Para actualizar, instala un nuevo .deb verificado, nunca el tarball de Arch.
 
-**Estado de pruebas:** RC3 se compiló en Ubuntu 24.04, pasó pruebas automatizadas, instalación APT y apertura en pantalla virtual. Incluye tutorial, animaciones y correcciones del colaborador. Aún faltan pruebas completas de reproducción, seek, pantalla completa, desinstalación y funcionamiento en equipos físicos. No permite el borrado de archivos de la biblioteca mientras se valida la papelera.
+**Estado de pruebas (30 de diciembre de 2026):** RC3 se compiló en Ubuntu 24.04 y pasó las [pruebas automatizadas de CI](https://github.com/Ranijuan/Layer/actions/runs/52683776617). También se verificó el mismo `.deb` instalado en una máquina virtual Ubuntu 24.04 con GNOME Wayland, sin ejecutar Layer como administrador:
 
-El [RC2 anterior](https://github.com/Ranijuan/Layer/releases/tag/ubuntu-rc2-20261229) verificó reproducción local y cierre en una VM Ubuntu GNOME. No confundas esas pruebas con comprobaciones de RC3. Los prelanzamientos no sustituyen la versión estable.
+- Inicio desde el menú, reproducción local de tonos de prueba, pausa, reanudación y anterior/siguiente con un único proceso MPV.
+- Salto de posición mediante IPC de MPV; el control visual de seek aún requiere validación específica.
+- Reintento tras un error de red simulado (HTTP 429) con audio de prueba, sin perder la cola.
+- Pantalla completa y retorno a la ventana a 1280 × 800, escala 100 %; cierre limpio y reapertura.
+- Desinstalación y reinstalación por APT: ocho archivos del perfil sintético conservaron sus hashes.
 
-### Windows 10 / 11 (Portable)
+Pendientes: probar el resolvedor en línea real, escala fraccional, audio físico y compatibilidad en equipos reales. El borrado de archivos de la biblioteca sigue deshabilitado mientras se valida la papelera. RC3 está disponible para pruebas, no es una versión estable.
+
+El [RC2 anterior](https://github.com/Ranijuan/Layer/releases/tag/ubuntu-rc2-20261229) es el candidato anterior. Los prelanzamientos no sustituyen la versión estable.
+
+### Windows 10 / 11 (Portable experimental)
+
+El paquete publicado de 0.5.1 es anterior a RC3. La compilación más reciente de Windows está en laboratorio; todavía no hay una nueva descarga firmada ni validación nativa completa.
 
 1. Ve a la [release v0.5.1](https://github.com/Ranijuan/Layer/releases/tag/v0.5.1) y descarga **`Layer-Windows-x64.zip`**.
 2. Descomprime toda la carpeta.
