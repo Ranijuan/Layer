@@ -303,88 +303,80 @@ impl Player {
     }
 
     pub(super) fn top_bar(&mut self, ui: &mut Ui) {
+        let narrow = ui.available_width() < 812.;
+        let online = self.view == View::EnLinea;
+        let intro = online && !self.aur.searched_online;
+        let palette = colors();
         ui.horizontal(|ui| {
-            let online = self.view == View::EnLinea;
-            let width = (ui.available_width() - 294.).clamp(164., 560.);
-            let (rect, _) = ui.allocate_exact_size(vec2(width, 42.), Sense::hover());
-            let p = colors();
-            ui.painter().rect_filled(rect, 21., p.white);
-            symbol(
-                ui.painter(),
-                rect.left_center() + vec2(22., 0.),
-                Symbol::Search,
-                p.muted,
-            );
-            let field = Rect::from_min_max(rect.min + vec2(41., 0.), rect.max - vec2(40., 0.));
-            let response = ui.put(
-                field,
-                egui::TextEdit::singleline(&mut self.filter)
-                    .frame(false)
-                    .font(egui::FontId::proportional(14.))
-                    .vertical_align(egui::Align::Center)
-                    .hint_text(
-                        egui::RichText::new(if online {
-                            "Buscar en YouTube"
-                        } else {
-                            "Buscar canciones o artistas"
-                        })
-                        .color(p.body),
-                    ),
-            );
-            if response.changed() && !online && !self.filter.trim().is_empty() {
-                self.view = View::Musica;
-            }
-            if online && response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                self.online_search(ui.ctx());
-            }
-            let stroke = if response.has_focus() {
-                Stroke::new(1.6_f32, accent())
-            } else {
-                Stroke::new(1.0_f32, p.border)
-            };
-            ui.painter().rect_stroke(rect, 21., stroke);
-            if !self.filter.is_empty() {
-                let clear =
-                    Rect::from_center_size(rect.right_center() - vec2(21., 0.), vec2(30., 30.));
-                symbol(ui.painter(), clear.center(), Symbol::Clear, p.body);
-                if ui
-                    .interact(clear, ui.id().with("clear-search"), Sense::click())
+            ui.spacing_mut().item_spacing.x = 10.;
+            let (switch, _) = ui.allocate_exact_size(vec2(272., 48.), Sense::hover());
+            ui.painter().rect_filled(switch, 24., palette.white);
+            ui.painter()
+                .rect_stroke(switch, 24., Stroke::new(1.0_f32, palette.border));
+            for (remote, label, offset) in [(false, "Mi música", 4.), (true, "En línea", 138.)] {
+                let rect = Rect::from_min_size(switch.min + vec2(offset, 4.), vec2(130., 40.));
+                let active = online == remote;
+                let disabled = remote && self.aur.offline;
+                let response = ui.interact(rect, ui.id().with(("source", remote)), Sense::click());
+                let fg = if active {
+                    palette.on_accent
+                } else if disabled {
+                    palette.muted
+                } else {
+                    palette.ink
+                };
+                if active || response.hovered() && !disabled {
+                    ui.painter().rect_filled(
+                        rect,
+                        20.,
+                        if active { accent() } else { palette.soft },
+                    );
+                }
+                if remote {
+                    let c = rect.left_center() + vec2(27., 0.);
+                    for (i, h) in [5., 12., 17., 10., 6.].into_iter().enumerate() {
+                        ui.painter().rect_filled(
+                            Rect::from_center_size(c + vec2(i as f32 * 4. - 8., 0.), vec2(2.4, h)),
+                            1.2,
+                            fg,
+                        );
+                    }
+                } else {
+                    symbol(
+                        ui.painter(),
+                        rect.left_center() + vec2(23., 0.),
+                        Symbol::Library,
+                        fg,
+                    );
+                }
+                ui.painter().text(
+                    rect.center() + vec2(11., 0.),
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    semibold(16.),
+                    fg,
+                );
+                if disabled {
+                    response.on_hover_text("Desactiva el modo sin conexión en Descargas");
+                } else if response
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("Limpiar búsqueda")
                     .clicked()
                 {
-                    self.filter.clear();
-                    response.request_focus();
+                    if !remote {
+                        self.view = View::Musica;
+                        self.filter.clear();
+                    } else if !online {
+                        if self.filter.trim().is_empty() {
+                            self.view = View::EnLinea;
+                            self.filter = self.online.query.clone();
+                        } else {
+                            self.online_search(ui.ctx());
+                        }
+                    }
                 }
             }
-            // El campo de texto interior termina antes del botón de limpiar.
-            // Continuar la fila a partir del borde de la cápsula completa.
-            ui.advance_cursor_after_rect(rect);
-            let toggle = ui.add_enabled(
-                !self.aur.offline,
-                egui::Button::new(
-                    egui::RichText::new(if online { "Mi música" } else { "En línea" })
-                        .font(semibold(14.))
-                        .color(if online { p.on_accent } else { p.ink }),
-                )
-                .rounding(21.)
-                .min_size(vec2(99., 42.))
-                .fill(if online { accent() } else { p.white }),
-            );
-            if toggle
-                .on_disabled_hover_text("Desactiva el modo offline en Descargas")
-                .clicked()
-            {
-                if online {
-                    self.view = View::Musica;
-                    self.filter.clear();
-                } else if self.filter.trim().is_empty() {
-                    self.view = View::EnLinea;
-                    self.filter = self.online.query.clone();
-                    response.request_focus();
-                } else {
-                    self.online_search(ui.ctx());
-                }
+            if !narrow && !intro {
+                self.search_bar(ui, online, (ui.available_width() - 176.).min(650.));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.aur.theme.selector(ui) {
@@ -392,6 +384,75 @@ impl Player {
                 }
             });
         });
-        ui.add_space(8.);
+        if narrow && !intro {
+            ui.horizontal(|ui| self.search_bar(ui, online, ui.available_width()));
+        }
+        ui.add_space(6.);
+    }
+
+    pub(super) fn search_bar(&mut self, ui: &mut Ui, online: bool, available: f32) {
+        let width = if online { available - 108. } else { available };
+        let width = width.max(126.);
+        let (rect, _) = ui.allocate_exact_size(vec2(width, 42.), Sense::hover());
+        let p = colors();
+        ui.painter().rect_filled(rect, 21., p.white);
+        symbol(
+            ui.painter(),
+            rect.left_center() + vec2(22., 0.),
+            Symbol::Search,
+            p.muted,
+        );
+        let field = Rect::from_min_max(rect.min + vec2(41., 0.), rect.max - vec2(40., 0.));
+        let response = ui.put(
+            field,
+            egui::TextEdit::singleline(&mut self.filter)
+                .id(egui::Id::new(("layer-search", online)))
+                .frame(false)
+                .font(egui::FontId::proportional(14.))
+                .vertical_align(egui::Align::Center)
+                .hint_text(
+                    egui::RichText::new(if online {
+                        "Buscar en YouTube"
+                    } else {
+                        "Buscar canciones o artistas"
+                    })
+                    .color(p.body),
+                ),
+        );
+        if response.changed() && !online && !self.filter.trim().is_empty() {
+            self.view = View::Musica;
+        }
+        let submit = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let stroke = if response.has_focus() {
+            Stroke::new(1.6_f32, accent())
+        } else {
+            Stroke::new(1.0_f32, p.border)
+        };
+        ui.painter().rect_stroke(rect, 21., stroke);
+        if !self.filter.is_empty() {
+            let clear = Rect::from_center_size(rect.right_center() - vec2(21., 0.), vec2(30., 30.));
+            symbol(ui.painter(), clear.center(), Symbol::Clear, p.body);
+            if ui
+                .interact(clear, ui.id().with("clear-search"), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Limpiar búsqueda")
+                .clicked()
+            {
+                self.filter.clear();
+                response.request_focus();
+            }
+        }
+        // El campo de texto interior termina antes del botón de limpiar.
+        // Continuar la fila a partir del borde de la cápsula completa.
+        ui.advance_cursor_after_rect(rect);
+        if online {
+            let valid = !self.filter.trim().is_empty();
+            let clicked = ui.add_enabled_ui(valid, |ui| primary(ui, "Buscar")).inner;
+            if valid && (clicked || submit) {
+                self.online_search(ui.ctx());
+            } else if !self.aur.searched_online && ui.memory(|m| m.focused().is_none()) {
+                response.request_focus();
+            }
+        }
     }
 }

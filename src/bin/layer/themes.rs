@@ -214,6 +214,11 @@ impl Manager {
             rx,
         }
     }
+    #[cfg(target_os = "linux")]
+    pub(super) fn reset_window(&mut self) {
+        self.applied = None;
+    }
+
     pub fn update(&mut self, ctx: &egui::Context) {
         for p in self.rx.try_iter() {
             self.system = p;

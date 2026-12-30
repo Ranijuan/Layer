@@ -13,6 +13,15 @@ pub(super) struct Online {
 }
 
 impl Online {
+    #[cfg(target_os = "linux")]
+    pub(super) fn clear_textures(&mut self) {
+        self.search.clear_textures();
+        self.image_request = None;
+        if let Some(stream) = &mut self.stream {
+            stream.cover = None;
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             stream: None,
@@ -132,6 +141,10 @@ impl Player {
         if query.is_empty() {
             return;
         }
+        if !self.aur.searched_online {
+            self.aur.searched_online = true;
+            self.aur.save();
+        }
         self.online.notice.clear();
         self.online.query = query.clone();
         self.online.search.start_search(query, ctx);
@@ -144,7 +157,7 @@ impl Player {
         self.play_now(queue::Item::Video(track));
     }
 
-    pub(super) fn poll_online(&mut self, ctx: &egui::Context) {
+    pub(super) fn poll_saved_track(&mut self) {
         if let Some(saved) = self.online.saves.poll() {
             self.online.notice = match saved {
                 Ok((path, url, media)) => {
@@ -169,6 +182,10 @@ impl Player {
                 Err(e) => e,
             };
         }
+    }
+
+    pub(super) fn poll_online(&mut self, ctx: &egui::Context) {
+        self.poll_saved_track();
         if self.aur.offline {
             if !self.online.query.is_empty() {
                 self.online.query.clear();

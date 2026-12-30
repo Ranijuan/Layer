@@ -325,7 +325,7 @@ impl Player {
             self.end_queue();
         }
     }
-    fn end_queue(&mut self) {
+    pub(super) fn end_queue(&mut self) {
         self.mixer.engine.stop();
         self.stop_video();
         self.mixer.active = false;
@@ -407,7 +407,7 @@ impl Player {
         self.mixer.notice = "Se omitió una canción que no pudo abrirse.".into();
         self.online.notice = self.mixer.notice.clone();
     }
-    pub fn poll_engine(&mut self, ctx: &egui::Context) {
+    pub(super) fn poll_audio(&mut self) {
         use engine::Event;
         if self.aur.offline && self.online.stream.is_some() {
             if self.mixer.current().is_some_and(|item| self.can_play(item)) {
@@ -513,6 +513,10 @@ impl Player {
                 }
             }
         }
+    }
+
+    pub fn poll_engine(&mut self, ctx: &egui::Context) {
+        self.poll_audio();
         if self.mixer.loading
             || self.playing_flag.load(Ordering::Acquire)
             || self.mixer.preload.pending_instant.is_some()

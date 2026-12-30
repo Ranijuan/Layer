@@ -219,7 +219,12 @@ impl Player {
             (
                 "LAYER",
                 "Tu música empieza aquí".into(),
-                "Agrega canciones desde Descargas".into(),
+                if self.aur.offline {
+                    "Agrega tus MP3 desde Descargas"
+                } else {
+                    "Busca una canción o un artista en YouTube"
+                }
+                .into(),
             )
         } else if let Some(s) = &self.online.stream {
             (
@@ -299,7 +304,11 @@ impl Player {
         );
         let connecting = streaming && self.mixer.loading;
         let action = if empty {
-            "Descargas"
+            if self.aur.offline {
+                "Descargas"
+            } else {
+                "Buscar en línea"
+            }
         } else if connecting {
             "Cancelar"
         } else if streaming && self.mixer.online_hold.is_some() && !self.mixer.active {
@@ -341,7 +350,12 @@ impl Player {
         );
         if play.clicked() {
             if empty {
-                self.view = View::Descargas;
+                self.view = if self.aur.offline {
+                    View::Descargas
+                } else {
+                    View::EnLinea
+                };
+                self.filter = self.online.query.clone();
             } else {
                 self.toggle_playback(current);
             }
@@ -486,11 +500,16 @@ impl Player {
                 },
             );
             if tracks.is_empty() {
-                if !self.aur.offline && primary(ui, "Buscar en Descargas") {
-                    self.downloader.prepare_query(self.filter.trim());
-                    self.filter.clear();
-                    self.view = View::Descargas;
-                }
+                ui.horizontal_wrapped(|ui| {
+                    if !self.aur.offline && primary(ui, "Buscar en línea") {
+                        self.online_search(ui.ctx());
+                    }
+                    if !self.aur.offline && ui.button("Buscar en Descargas").clicked() {
+                        self.downloader.prepare_query(self.filter.trim());
+                        self.filter.clear();
+                        self.view = View::Descargas;
+                    }
+                });
             } else {
                 self.aur_rows(ui, tracks, current, false);
             }

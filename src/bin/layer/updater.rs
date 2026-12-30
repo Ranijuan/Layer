@@ -339,7 +339,7 @@ impl Updater {
         if let Ok(exe) = std::env::current_exe() {
             if is_package_managed(&exe) {
                 self.state = UpdateState::PackageManaged(
-                    "Layer está administrado por el gestor de paquetes del sistema. Actualízalo con pacman o tu gestor.".into(),
+                    "Layer está administrado por el gestor de paquetes del sistema. Instala la nueva versión con el mismo método que usaste para instalar Layer.".into(),
                 );
                 return;
             }
@@ -532,6 +532,15 @@ impl Player {
                         if ui.button("Reintentar").clicked() {
                             self.updater.check_now();
                         }
+                    }
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    ui.separator();
+                    ui.label("Cerrar la ventana deja Layer en segundo plano.");
+                    if ui.button("Salir de Layer    Ctrl+Q").clicked() {
+                        self.quit_requested = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 }
             });
