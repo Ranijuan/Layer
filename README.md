@@ -19,8 +19,31 @@ Lista completa en el [Changelog](CHANGELOG.md).
 | --- | --- | --- |
 | **Arch Linux (x86_64)** | [`Layer-Linux-x86_64.tar.gz`](https://github.com/Ranijuan/Layer/releases/download/v0.5.1/Layer-Linux-x86_64.tar.gz) | Requiere `mpv`, `ffmpeg`, `yt-dlp` y `curl` |
 | **Ubuntu 24.04 LTS (amd64)** | [Descargar RC3 .deb](https://github.com/Ranijuan/Layer/releases/download/colaborador-rc3-20261230/layer_0.5.1.rc3-1noble1_amd64.deb) | Experimental; CI y pruebas nativas en VM Ubuntu 24.04 |
-| **Linux RC3 (x86_64)** | [Descargar tar.gz](https://github.com/Ranijuan/Layer/releases/download/colaborador-rc3-20261230/Layer-Linux-x86_64-RC3.tar.gz) | Experimental; dependencias del sistema |
+| **Linux RC3 (x86_64)** | [Descargar tar.gz](https://github.com/Ranijuan/Layer/releases/download/colaborador-rc3-20261230/Layer-Linux-x86_64-RC3.tar.gz) | Linux x86_64, glibc ≥ 2.39; experimental |
 | **Windows 10 / 11 (x64)** | [`Layer-Windows-x64.zip`](https://github.com/Ranijuan/Layer/releases/download/v0.5.1/Layer-Windows-x64.zip) | Portable, experimental |
+
+### Linux RC3: compatibilidad general (tar.gz)
+
+El paquete genérico contiene el mismo ejecutable x86_64 que el `.deb` RC3 de Ubuntu. Está orientado a distribuciones GNU/Linux de 64 bits que usan **glibc 2.39 o superior** (además de un entorno gráfico compatible y las herramientas del reproductor). Se verificó ese ejecutable en Arch Linux y Ubuntu 24.04; otras distribuciones, como Fedora, Debian y Linux Mint, son candidatas si cumplen los requisitos, pero todavía no se han validado en ellas.
+
+Antes de descargar, comprueba la arquitectura y la versión de glibc:
+
+```sh
+uname -m
+getconf GNU_LIBC_VERSION
+```
+
+La primera línea debe indicar `x86_64` y la segunda `glibc 2.39` o una versión posterior. No es un binario para ARM, 32 bits ni sistemas basados únicamente en musl (como Alpine). Si tu distribución tiene una glibc anterior, no la reemplaces manualmente: utiliza una distribución compatible o espera una compilación para tu sistema.
+
+Instala `mpv`, `ffmpeg`, `yt-dlp`, `curl` y `xdg-utils` mediante el gestor de paquetes de tu distribución. Descarga [el tar.gz RC3](https://github.com/Ranijuan/Layer/releases/download/colaborador-rc3-20261230/Layer-Linux-x86_64-RC3.tar.gz) y su [SHA256SUMS](https://github.com/Ranijuan/Layer/releases/download/colaborador-rc3-20261230/SHA256SUMS). Desde la carpeta de descarga:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS && tar -xzf Layer-Linux-x86_64-RC3.tar.gz
+cd Layer-Linux-x86_64
+./layer
+```
+
+En Ubuntu 24.04 usa preferentemente el `.deb`, que deja las dependencias a cargo de APT.
 
 ### Arch Linux: instalar como paquete (recomendado)
 
