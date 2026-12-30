@@ -1687,6 +1687,7 @@ dependencies = [
  "rustix 1.1.6",
  "serde_json",
  "sha2",
+ "tempfile",
  "wayland-client",
  "wgpu",
  "windows-sys 0.61.2",

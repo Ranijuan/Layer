@@ -224,6 +224,19 @@ fn clean_artist_query(title: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+// Una respuesta sin coincidencias caduca; un error de transporte no es un resultado.
+const ARTIST_MISS_TTL: u64 = 24 * 60 * 60;
+
+fn artist_due(local: &str, cached: bool, missed: Option<u64>, now: u64) -> bool {
+    local == "Artista desconocido"
+        && !cached
+        && !missed.is_some_and(|at| at <= now && now - at < ARTIST_MISS_TTL)
+}
+
+fn artist_misses_path() -> PathBuf {
+    layer::cache_dir().join("artistas-no-encontrados.json")
+}
+
 fn artist_cache_path() -> PathBuf {
     layer::cache_dir().join("artistas.json")
 }
@@ -240,14 +253,8 @@ fn load_artist_cache() -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
-fn save_artist_cache(cache: &HashMap<String, String>) {
-    let path = artist_cache_path();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(text) = serde_json::to_string_pretty(cache) {
-        let _ = fs::write(path, text);
-    }
+fn save_artist_cache(cache: &HashMap<String, String>) -> std::io::Result<()> {
+    atomic_write(&artist_cache_path(), &serde_json::to_string_pretty(cache)?)
 }
 
 fn searched_artist(path: &Path, cache: &HashMap<String, String>) -> Option<String> {
@@ -334,8 +341,17 @@ fn same_text(a: &str, b: &str) -> bool {
 
 fn artist_from_deezer(path: &Path) -> Result<Option<String>, NetworkError> {
     let title = clean_artist_query(&song_name(path));
-    let json = deezer_search(&title)?;
+    parse_artist_reply(&title, deezer_search(&title))
+}
+
+fn parse_artist_reply(
+    title: &str,
+    reply: Result<Value, NetworkError>,
+) -> Result<Option<String>, NetworkError> {
+    let json = reply?;
     Ok(json["data"]
+        .as_array()
+        .ok_or(NetworkError)?
         .get(0)
         .filter(|song| same_text(song["title"].as_str().unwrap_or(""), &title))
         .and_then(|song| song["artist"]["name"].as_str())
@@ -1136,6 +1152,7 @@ struct Player {
     last_disc_tick: Instant,
     playing_flag: Arc<AtomicBool>,
     artist_cache: Arc<Mutex<HashMap<String, String>>>,
+    artist_misses: Arc<Mutex<HashMap<String, u64>>>,
     canonical_artist_cache: Arc<Mutex<HashMap<String, String>>>,
     artist_scanning: Arc<AtomicBool>,
     synced_lyrics: Arc<Mutex<Arc<Vec<(f32, String)>>>>,
@@ -1311,6 +1328,12 @@ impl Player {
             last_disc_tick: Instant::now(),
             playing_flag,
             artist_cache: Arc::new(Mutex::new(load_artist_cache())),
+            artist_misses: Arc::new(Mutex::new(
+                fs::read(artist_misses_path())
+                    .ok()
+                    .and_then(|b| serde_json::from_slice(&b).ok())
+                    .unwrap_or_default(),
+            )),
             canonical_artist_cache: Arc::new(Mutex::new(load_canonical_artist_cache())),
             artist_scanning: Arc::new(AtomicBool::new(false)),
             synced_lyrics: Arc::new(Mutex::new(Arc::new(Vec::new()))),
@@ -1575,31 +1598,61 @@ impl Player {
         }
         let songs = self.songs.clone();
         let cache = self.artist_cache.clone();
+        let misses = self.artist_misses.clone();
+        let metadata = self.metadata.clone();
         let scanning = self.artist_scanning.clone();
         thread::spawn(move || {
             for path in songs {
                 let key = path.to_string_lossy().to_string();
-                if cache.lock().unwrap().contains_key(&key) {
-                    continue;
-                }
-                let artist = fallback_tags(&path).0;
-                if artist != "Artista desconocido" {
+                let local = metadata
+                    .lock()
+                    .unwrap()
+                    .get(&path)
+                    .map(|tags| tags.0.clone())
+                    .unwrap_or_else(|| fallback_tags(&path).0);
+                if !artist_due(
+                    &local,
+                    cache.lock().unwrap().contains_key(&key),
+                    misses.lock().unwrap().get(&key).copied(),
+                    now_secs(),
+                ) {
                     continue;
                 }
                 let Ok(found) = artist_from_deezer(&path) else {
                     thread::sleep(NETWORK_RETRY);
                     break;
                 };
-                let snapshot = {
-                    let mut c = cache.lock().unwrap();
-                    // En memoria evita repetir la consulta durante esta sesión.
-                    let known = found.is_some();
-                    c.insert(key, found.unwrap_or_else(|| "Artista desconocido".into()));
-                    known.then(|| c.clone())
-                };
-                if let Some(mut snapshot) = snapshot {
-                    snapshot.retain(|_, artist| artist != "Artista desconocido");
-                    save_artist_cache(&snapshot);
+                {
+                    let latest = metadata.lock().unwrap();
+                    if latest.get(&path).is_some_and(|tags| tags.0 != local) {
+                        continue;
+                    }
+                    match found {
+                        Some(found) => {
+                            let mut c = cache.lock().unwrap();
+                            c.insert(key, found);
+                            let snapshot = c.clone();
+                            drop(c);
+                            drop(latest);
+                            if let Err(e) = save_artist_cache(&snapshot) {
+                                log_line(&format!("No se pudo guardar la caché de artistas: {e}"));
+                            }
+                        }
+                        None => {
+                            let now = now_secs();
+                            let mut m = misses.lock().unwrap();
+                            m.retain(|_, at| *at <= now && now - *at < ARTIST_MISS_TTL);
+                            m.insert(key, now);
+                            let snapshot = m.clone();
+                            drop(m);
+                            drop(latest);
+                            if let Ok(json) = serde_json::to_string(&snapshot) {
+                                if let Err(e) = atomic_write(&artist_misses_path(), &json) {
+                                    log_line(&format!("No se pudo guardar la caché de búsquedas sin resultado: {e}"));
+                                }
+                            }
+                        }
+                    }
                 }
                 thread::sleep(Duration::from_millis(400));
             }
@@ -2311,5 +2364,141 @@ mod memory_tests {
         assert_eq!(fmt_clock(3725.0), "1:02:05");
         assert_eq!(fmt_clock(-5.0), "0:00");
         assert_eq!(fmt_clock(f32::NAN), "0:00");
+    }
+}
+
+#[cfg(test)]
+mod artist_retry_tests {
+    use super::*;
+    #[test]
+    #[ignore = "Ejecutar solo con curl simulado en perfil aislado"]
+    fn simulated_curl() {
+        let mock = PathBuf::from(std::env::var_os("ARTIST_MOCK_BIN").expect("fixture"));
+        assert_eq!(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap()).next(),
+            Some(mock)
+        );
+        let expected = match std::env::var("ARTIST_CASE").unwrap().as_str() {
+            "offline" | "timeout" => Err(NetworkError),
+            "missing" => Ok(None),
+            "success" => Ok(Some("Cali".to_string())),
+            _ => panic!("fixture desconocido"),
+        };
+        assert_eq!(artist_from_deezer(Path::new("Tono propio.mp3")), expected);
+    }
+    #[test]
+    fn transport_misses_and_tags() {
+        let title = "Tono propio";
+        for response in [
+            Err(NetworkError),
+            Ok(serde_json::json!({"error":"timeout"})),
+        ] {
+            assert_eq!(parse_artist_reply(title, response), Err(NetworkError));
+        }
+        assert_eq!(
+            parse_artist_reply(title, Ok(serde_json::json!({"data":[]}))),
+            Ok(None)
+        );
+        let miss = Some(100);
+        assert!(!artist_due(
+            "Artista desconocido",
+            false,
+            miss,
+            100 + ARTIST_MISS_TTL - 1
+        ));
+        assert!(artist_due(
+            "Artista desconocido",
+            false,
+            miss,
+            100 + ARTIST_MISS_TTL
+        ));
+        assert!(artist_due("Artista desconocido", false, None, 130));
+        assert!(!artist_due("Etiqueta manual", false, None, 130));
+        assert!(!artist_due("Artista desconocido", true, None, 130));
+        assert_eq!(
+            parse_artist_reply(
+                title,
+                Ok(serde_json::json!({"data":[{"title":title,"artist":{"name":"Cali"}}]}))
+            ),
+            Ok(Some("Cali".into()))
+        );
+    }
+}
+
+#[cfg(test)]
+mod artist_disk_tests {
+    use super::*;
+    #[test]
+    #[ignore = "Requiere perfil sintético y simuladores de curl y ffprobe"]
+    fn isolated_scan() {
+        let root = PathBuf::from(std::env::var_os("ARTIST_LAB").unwrap());
+        assert_eq!(home(), root.join("home"));
+        assert_eq!(music_dir(), root.join("music"));
+        assert_eq!(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap()).next(),
+            Some(root.join("bin"))
+        );
+        let path = music_dir().join("Tono propio.mp3");
+        let key = path.to_string_lossy();
+        let phase = std::env::var("ARTIST_CASE").unwrap();
+        let p = Player::new();
+        assert_eq!(p.songs, vec![path.clone()]);
+        assert_eq!(
+            p.artist_cache.lock().unwrap().get("viejo").unwrap(),
+            "Conservado"
+        );
+        assert!(!p.artist_cache.lock().unwrap().contains_key("marcador"));
+        if phase == "denied" {
+            let before = fs::read(artist_cache_path()).unwrap();
+            let mut changed = load_artist_cache();
+            changed.insert("nuevo".into(), "Cali".into());
+            assert_eq!(
+                save_artist_cache(&changed).unwrap_err().kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+            assert_eq!(fs::read(artist_cache_path()).unwrap(), before);
+            return;
+        }
+        p.ensure_artist_scan();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        if phase.starts_with("race") {
+            while !root.join("consulta").exists() {
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(10));
+            }
+            catalog::scan(&path, &p.metadata);
+            assert_eq!(p.metadata.lock().unwrap().get(&path).unwrap().0, "Manual");
+            fs::write(root.join("continuar"), b"ok").unwrap();
+        }
+        while p.artist_scanning.load(Ordering::Acquire) {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(10));
+        }
+        let hits = load_artist_cache();
+        if phase.starts_with("race") {
+            assert!(
+                !hits.contains_key(key.as_ref()),
+                "respuesta obsoleta persistida"
+            );
+            assert!(!p.artist_misses.lock().unwrap().contains_key(key.as_ref()));
+        } else if phase == "missing" || phase == "restart" {
+            assert!(p.artist_misses.lock().unwrap().contains_key(key.as_ref()));
+            assert_eq!(
+                fs::read_to_string(root.join("calls"))
+                    .unwrap()
+                    .lines()
+                    .count(),
+                1
+            );
+        } else if phase == "success" || phase == "cached" {
+            assert_eq!(hits.get(key.as_ref()).unwrap(), "Cali");
+            assert_eq!(
+                fs::read_to_string(root.join("calls"))
+                    .unwrap()
+                    .lines()
+                    .count(),
+                2
+            );
+        }
     }
 }
