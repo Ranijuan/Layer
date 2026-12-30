@@ -18,7 +18,7 @@ Lista completa en el [Changelog](CHANGELOG.md).
 | Plataforma | Descarga | Notas |
 | --- | --- | --- |
 | **Arch Linux (x86_64)** | [`Layer-Linux-x86_64.tar.gz`](https://github.com/Ranijuan/Layer/releases/download/v0.5.1/Layer-Linux-x86_64.tar.gz) | Requiere `mpv`, `ffmpeg`, `yt-dlp` y `curl` |
-| **Ubuntu 24.04 LTS (amd64)** | [`Layer Ubuntu RC2 (.deb)`](https://github.com/Ranijuan/Layer/releases/tag/ubuntu-rc2-20261229) | Prelanzamiento experimental; reproducción local validada en VM |
+| **Ubuntu 24.04 LTS (amd64)** | [Descargar .deb](https://github.com/Ranijuan/Layer/releases/download/ubuntu-rc2-20261229/layer_0.5.1.rc2-1noble1_amd64.deb) | Prelanzamiento experimental; reproducción local validada en VM |
 | **Windows 10 / 11 (x64)** | [`Layer-Windows-x64.zip`](https://github.com/Ranijuan/Layer/releases/download/v0.5.1/Layer-Windows-x64.zip) | Portable, experimental |
 
 ### Arch Linux: instalar como paquete (recomendado)
@@ -65,16 +65,16 @@ La biblioteca predeterminada es `~/Music/Layer`; se puede seleccionar otra con `
 
 ### Ubuntu 24.04 LTS (candidato RC2)
 
-Descarga el [prelanzamiento Ubuntu RC2](https://github.com/Ranijuan/Layer/releases/tag/ubuntu-rc2-20261229) para procesadores x86_64 (amd64). No necesitas instalar Rust ni compilar el programa. El paquete pesa 41 MB y APT puede descargar las dependencias estándar de Ubuntu.
-
-Descarga el archivo `layer_0.5.1.rc2-1noble1_amd64.deb` y `SHA256SUMS` en la misma carpeta. Abre una terminal allí:
+1. [**Descargar Layer para Ubuntu (.deb, 41 MB)**](https://github.com/Ranijuan/Layer/releases/download/ubuntu-rc2-20261229/layer_0.5.1.rc2-1noble1_amd64.deb).
+2. En Archivos, abre la carpeta donde lo descargaste y elige **Abrir en una terminal**. Pega esta única línea (comprueba el archivo antes de instalar y APT resuelve las dependencias):
 
 ```sh
-sha256sum -c SHA256SUMS --ignore-missing
-sudo apt install ./layer_0.5.1.rc2-1noble1_amd64.deb
+echo 'b62850faea65d470e6cb512f5c1dbabf3756f7acad5cc5b45f01c6277e06befa  layer_0.5.1.rc2-1noble1_amd64.deb' | sha256sum -c - && sudo apt install ./layer_0.5.1.rc2-1noble1_amd64.deb
 ```
 
-Verifica que el archivo .deb aparece como **OK** antes de instalar. Después abre **Layer** desde el menú de aplicaciones o ejecuta `layer`. Para desinstalar el paquete: `sudo apt remove layer`. Para actualizar, instala un nuevo paquete .deb verificado; no uses el binario de Arch ni `pacman` en Ubuntu.
+3. Abre **Layer** desde el menú de aplicaciones. No necesitas Rust, Cargo ni configurar dependencias manualmente. APT puede pedir conexión y tu contraseña de administrador.
+
+[Notas y archivos del prelanzamiento](https://github.com/Ranijuan/Layer/releases/tag/ubuntu-rc2-20261229). Solo Ubuntu 24.04 LTS x86_64 (amd64). Para desinstalar: `sudo apt remove layer`. Para actualizar, instala un nuevo .deb verificado, nunca el tarball de Arch.
 
 **Estado de pruebas:** instalado y ejecutado en Ubuntu 24.04 Desktop; se verificaron la reproducción local, pausa, anterior/siguiente, cola persistente, reapertura y cierre limpio con un solo MPV. Las funciones de eliminación de archivos y detección de duplicados por nombre están temporalmente deshabilitadas en RC2. Usa copias de música de prueba.
 
