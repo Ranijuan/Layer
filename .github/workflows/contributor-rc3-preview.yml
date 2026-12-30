@@ -1,0 +1,156 @@
+name: Publish contributor RC3 preview (Linux only)
+on:
+  push:
+    branches:
+      - preview/colaborador-rc3-20261230
+permissions:
+  contents: write
+concurrency:
+  group: layer-contributor-rc3-preview
+  cancel-in-progress: false
+jobs:
+  ubuntu-preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Verify this is the reviewed source plus this workflow
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "8d46d34b93db9353c5a958983b4442dcf546d91e"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/contributor-rc3-preview.yml"
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libwayland-dev libdbus-1-dev mpv ffmpeg curl xvfb xauth xdotool dbus-x11
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run locked tests and build on Noble
+        run: |
+          set -euo pipefail
+          cargo test --locked --offline || cargo test --locked
+          cargo build --locked --release --bin layer
+          test -x target/release/layer
+          max=$(readelf --version-info target/release/layer | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sed 's/^GLIBC_//' | sort -V | tail -1)
+          echo "Maximum GLIBC: $max"
+          test -n "$max"
+          dpkg --compare-versions "$max" le 2.39
+      - name: Package existing verified RC2 layout with the new executable
+        run: |
+          set -euo pipefail
+          mkdir -p dist deb-stage portable/Layer-Linux-x86_64
+          curl -fL --retry 3 --max-time 180 -o rc2.deb 'https://github.com/Ranijuan/Layer/releases/download/ubuntu-rc2-20261229/layer_0.5.1.rc2-1noble1_amd64.deb'
+          echo 'b62850faea65d470e6cb512f5c1dbabf3756f7acad5cc5b45f01c6277e06befa  rc2.deb' | sha256sum -c -
+          dpkg-deb -R rc2.deb deb-stage
+          test -f deb-stage/DEBIAN/control
+          test -f deb-stage/usr/lib/layer/layer
+          test "$(find deb-stage/DEBIAN -maxdepth 1 -type f -printf '%f\n' | sort | paste -sd, -)" = 'control,md5sums'
+          install -m 755 target/release/layer deb-stage/usr/lib/layer/layer
+          git archive --format=tar.gz --prefix=Layer-RC3/ HEAD > dist/Layer-RC3-source.tar.gz
+          python3 - <<'PY'
+          from pathlib import Path
+          import json, hashlib, subprocess, os
+          stage = Path('deb-stage')
+          control = stage / 'DEBIAN/control'
+          size = subprocess.check_output(['du', '-sk', str(stage/'usr')], text=True).split()[0]
+          s = control.read_text()
+          assert 'Version: 0.5.1~rc2-1noble1' in s
+          s = s.replace('Version: 0.5.1~rc2-1noble1', 'Version: 0.5.1~rc3-1noble1')
+          s = '\n'.join('Installed-Size: '+size if line.startswith('Installed-Size:') else line for line in s.splitlines())+'\n'
+          s = s.replace('Candidato privado de prueba', 'Candidato experimental de prueba')
+          control.write_text(s)
+          file = stage / 'usr/share/doc/layer/fuentes.json'
+          provenance = json.loads(file.read_text())
+          provenance['Layer'] = {
+              'version': '0.5.1~rc3-1noble1',
+              'base': os.environ['GITHUB_SHA'],
+              'source_commit_reviewed': '8d46d34b93db9353c5a958983b4442dcf546d91e',
+              'elf_sha256': hashlib.sha256((stage/'usr/lib/layer/layer').read_bytes()).hexdigest(),
+              'fuentes_tgz_sha256': hashlib.sha256(Path('dist/Layer-RC3-source.tar.gz').read_bytes()).hexdigest(),
+              'package_layout_from_rc2_sha256': 'b62850faea65d470e6cb512f5c1dbabf3756f7acad5cc5b45f01c6277e06befa'
+          }
+          file.write_text(json.dumps(provenance, indent=2)+'\n')
+          PY
+          (cd deb-stage && find usr -type f -print0 | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
+          dpkg-deb --root-owner-group -Zxz --build deb-stage dist/layer_0.5.1.rc3-1noble1_amd64.deb
+          test "$(dpkg-deb -f dist/layer_0.5.1.rc3-1noble1_amd64.deb Version)" = '0.5.1~rc3-1noble1'
+          install -m 755 target/release/layer portable/Layer-Linux-x86_64/layer
+          mkdir -p portable/Layer-Linux-x86_64/licenses
+          cp LICENSE portable/Layer-Linux-x86_64/licenses/Layer-LICENSE
+          cp assets/fonts/LICENSE.txt portable/Layer-Linux-x86_64/licenses/FONT-LICENSE.txt
+          cp deb-stage/usr/share/doc/layer/crates.txt.gz portable/Layer-Linux-x86_64/licenses/
+          cat > portable/Layer-Linux-x86_64/LEEME.txt <<'TXT'
+          Layer RC3 (Linux x86_64) — candidato experimental.
+          Ubuntu 24.04: usa preferentemente el .deb.
+          Arch: instala mpv, ffmpeg, yt-dlp, curl y xdg-utils mediante pacman.
+          Extrae esta carpeta y ejecuta ./layer. Requiere GLIBC >= 2.39.
+          Esta compilación todavía no se ha probado en el equipo físico Arch.
+          TXT
+          tar -C portable -czf dist/Layer-Linux-x86_64-RC3.tar.gz Layer-Linux-x86_64
+          (cd dist && sha256sum layer_0.5.1.rc3-1noble1_amd64.deb Layer-Linux-x86_64-RC3.tar.gz Layer-RC3-source.tar.gz > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Install exact Debian package and verify executable
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y ./dist/layer_0.5.1.rc3-1noble1_amd64.deb
+          test "$(dpkg-query -W -f='${Version}' layer)" = '0.5.1~rc3-1noble1'
+          cmp /usr/lib/layer/layer target/release/layer
+          if ldd /usr/lib/layer/layer | grep 'not found'; then exit 1; fi
+          /usr/lib/layer/bin/deno --version
+          /usr/lib/layer/bin/yt-dlp --version
+      - name: Smoke test installed Layer window in a virtual desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          profile=$(mktemp -d)
+          mkdir -p "$profile/music" "$profile/config" "$profile/cache" "$profile/runtime"
+          chmod 700 "$profile/runtime"
+          export HOME="$profile" XDG_CONFIG_HOME="$profile/config" XDG_CACHE_HOME="$profile/cache" XDG_RUNTIME_DIR="$profile/runtime"
+          export LAYER_MUSIC_DIR="$profile/music" LIBGL_ALWAYS_SOFTWARE=1 XDG_SESSION_TYPE=x11
+          unset WAYLAND_DISPLAY
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1366x768x24' bash -euo pipefail -c '
+            /usr/bin/layer > "$HOME/layer-smoke.log" 2>&1 &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            for i in $(seq 1 30); do
+              kill -0 "$pid" || { cat "$HOME/layer-smoke.log"; exit 1; }
+              wid=$(xdotool search --onlyvisible --name "Layer" 2>/dev/null | head -1 || true)
+              if test -n "$wid"; then
+                echo "Layer window visible: $wid"
+                xdotool getwindowname "$wid"
+                exit 0
+              fi
+              sleep 1
+            done
+            cat "$HOME/layer-smoke.log"
+            exit 1
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Layer-RC3-Linux
+          path: dist/
+          if-no-files-found: error
+      - name: Publish experimental release (not latest, no Windows unsigned executables)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=colaborador-rc3-20261230
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          cat > release-notes.md <<'NOTES'
+          ## Layer RC3 — candidato experimental del colaborador
+          Incorpora código original de bienvenida, tutorial, animaciones opcionales, logotipo progresivo, contraste, atajos y avisos de actualización. Conserva el trabajo de compatibilidad de Ubuntu/Arch y no reactiva el borrado de archivos de música.
+          
+          - Ubuntu 24.04 amd64: descarga el .deb, instala con APT y abre Layer desde Aplicaciones.
+          - Linux x86_64 (incluido Arch, aún sin validación física): tar.gz, requiere dependencias del sistema (mpv, ffmpeg, yt-dlp, curl, xdg-utils).
+          - Código fuente y SHA-256 de los tres archivos incluidos.
+          - Pruebas automatizadas Linux y Windows en el commit revisado: https://github.com/Ranijuan/Layer/actions/runs/52682982332. Este candidato se compila y prueba en Ubuntu 24.04 y verifica que la ventana abra en pantalla virtual. No equivale a certificación de hardware real ni a las pruebas pendientes en línea y papelera.
+          - Windows: no se distribuye un nuevo ejecutable sin firma. La firma pública SignPath está pendiente; no se sustituye el ZIP estable existente.
+          
+          Este prelanzamiento no se establece como la versión más reciente estable.
+          NOTES
+          gh release create "$tag" --target "$GITHUB_SHA" --title 'Layer RC3 · Integración del colaborador (experimental)' --prerelease --latest=false --notes-file release-notes.md dist/layer_0.5.1.rc3-1noble1_amd64.deb dist/Layer-Linux-x86_64-RC3.tar.gz dist/Layer-RC3-source.tar.gz dist/SHA256SUMS
