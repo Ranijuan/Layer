@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   build-windows:
@@ -24,6 +25,81 @@ jobs:
 
       - name: Build Layer (release)
         run: cargo build --locked --release --bin layer
+
+      # Production tags must not publish unsigned Layer executables.
+      # During enrollment, manual builds can still produce clearly named unsigned artifacts.
+      - name: Check signing configuration
+        if: startsWith(github.ref, 'refs/tags/') || vars.SIGNPATH_ENABLED == 'true'
+        shell: pwsh
+        env:
+          SIGNPATH_ENABLED: ${{ vars.SIGNPATH_ENABLED }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          SIGNPATH_ARTIFACT_CONFIGURATION_SLUG: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          SIGNPATH_EXPECTED_PUBLISHER: ${{ vars.SIGNPATH_EXPECTED_PUBLISHER }}
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:SIGNPATH_ENABLED -ne "true") {
+            throw "Publicación de Windows bloqueada: activa SignPath cuando obtengas el certificado público."
+          }
+          foreach ($name in @("SIGNPATH_ORGANIZATION_ID", "SIGNPATH_PROJECT_SLUG", "SIGNPATH_SIGNING_POLICY_SLUG", "SIGNPATH_ARTIFACT_CONFIGURATION_SLUG", "SIGNPATH_EXPECTED_PUBLISHER", "SIGNPATH_API_TOKEN")) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "Configuración de firma incompleta: $name"
+            }
+          }
+          $info = (Get-Item target/release/layer.exe).VersionInfo
+          if ($info.ProductName -ne "Layer" -or [string]::IsNullOrWhiteSpace($info.ProductVersion)) {
+            throw "Faltan metadatos de identidad o versión de Layer."
+          }
+
+      - name: Upload only Layer executable for signing
+        if: vars.SIGNPATH_ENABLED == 'true'
+        id: signpath_unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: layer-windows-unsigned-for-signing
+          path: target/release/layer.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Request Authenticode signature from SignPath
+        if: vars.SIGNPATH_ENABLED == 'true'
+        uses: SignPath/github-action-submit-signing-request@f6d04783b4569d051e0c80105fe66e82819d0092 # v3.0
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.signpath_unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}/layer-signpath-signed
+
+      - name: Verify returned signature and install signed build
+        if: vars.SIGNPATH_ENABLED == 'true'
+        shell: pwsh
+        env:
+          EXPECTED_PUBLISHER: ${{ vars.SIGNPATH_EXPECTED_PUBLISHER }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $signed = Join-Path $env:RUNNER_TEMP "layer-signpath-signed/layer.exe"
+          if (!(Test-Path -LiteralPath $signed -PathType Leaf)) { throw "SignPath no devolvió layer.exe." }
+          $sig = Get-AuthenticodeSignature -LiteralPath $signed
+          if ($sig.Status -ne "Valid" -or !$sig.SignerCertificate -or !$sig.TimeStamperCertificate) {
+            throw "Firma Authenticode inválida o sin sello de tiempo: $($sig.Status)"
+          }
+          if ($sig.SignerCertificate.Subject -cne $env:EXPECTED_PUBLISHER) {
+            throw "Editor firmado no coincide con el esperado."
+          }
+          $before = (Get-Item target/release/layer.exe).VersionInfo
+          $after = (Get-Item $signed).VersionInfo
+          if ($after.ProductName -ne "Layer" -or $after.ProductVersion -cne $before.ProductVersion) {
+            throw "El ejecutable firmado no corresponde a esta compilación."
+          }
+          Copy-Item -LiteralPath $signed -Destination target/release/layer.exe -Force
 
       - name: Assemble portable bundle
         shell: pwsh
@@ -234,6 +310,12 @@ jobs:
           if (!(Get-ChildItem (Join-Path $root "licenses") -Filter "mpv-*")) {
             throw "Falta una licencia de mpv en el ZIP."
           }
+          if ("${{ vars.SIGNPATH_ENABLED }}" -eq "true") {
+            $sig = Get-AuthenticodeSignature -LiteralPath (Join-Path $root "layer.exe")
+            if ($sig.Status -ne "Valid" -or !$sig.TimeStamperCertificate) {
+              throw "El ZIP final no conserva la firma válida de Layer."
+            }
+          }
           $env:PATH = "$bin;$env:PATH"
           & "$bin/yt-dlp.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "yt-dlp no abrió desde el ZIP extraído." }
@@ -242,7 +324,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Layer-Windows-x64
+          name: ${{ vars.SIGNPATH_ENABLED == 'true' && 'Layer-Windows-x64-Signed' || 'Layer-Windows-x64-Unsigned-Lab' }}
           path: |
             dist/Layer-Windows-x64.zip
             dist/Layer-Windows-x64-Update.zip
