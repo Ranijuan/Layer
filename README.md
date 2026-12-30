@@ -18,7 +18,8 @@ Lista completa en el [Changelog](CHANGELOG.md).
 | Plataforma | Descarga | Notas |
 | --- | --- | --- |
 | **Arch Linux (x86_64)** | [`Layer-Linux-x86_64.tar.gz`](https://github.com/Ranijuan/Layer/releases/download/v0.5.1/Layer-Linux-x86_64.tar.gz) | Requiere `mpv`, `ffmpeg`, `yt-dlp` y `curl` |
-| **Ubuntu 24.04 LTS (amd64)** | [Descargar .deb](https://github.com/Ranijuan/Layer/releases/download/ubuntu-rc2-20261229/layer_0.5.1.rc2-1noble1_amd64.deb) | Prelanzamiento experimental; reproducción local validada en VM |
+| **Ubuntu 24.04 LTS (amd64)** | [Descargar RC3 .deb](https://github.com/Ranijuan/Layer/releases/download/colaborador-rc3-20261230/layer_0.5.1.rc3-1noble1_amd64.deb) | Experimental; instalación y apertura en CI |
+| **Linux RC3 (x86_64)** | [Descargar tar.gz](https://github.com/Ranijuan/Layer/releases/download/colaborador-rc3-20261230/Layer-Linux-x86_64-RC3.tar.gz) | Experimental; dependencias del sistema |
 | **Windows 10 / 11 (x64)** | [`Layer-Windows-x64.zip`](https://github.com/Ranijuan/Layer/releases/download/v0.5.1/Layer-Windows-x64.zip) | Portable, experimental |
 
 ### Arch Linux: instalar como paquete (recomendado)
@@ -63,22 +64,22 @@ La biblioteca predeterminada es `~/Music/Layer`; se puede seleccionar otra con `
 
 </details>
 
-### Ubuntu 24.04 LTS (candidato RC2)
+### Ubuntu 24.04 LTS (candidato RC3)
 
-1. [**Descargar Layer para Ubuntu (.deb, 41 MB)**](https://github.com/Ranijuan/Layer/releases/download/ubuntu-rc2-20261229/layer_0.5.1.rc2-1noble1_amd64.deb).
-2. En Archivos, abre la carpeta donde lo descargaste y elige **Abrir en una terminal**. Pega esta única línea (comprueba el archivo antes de instalar y APT resuelve las dependencias):
+1. [**Descargar Layer para Ubuntu (.deb, 40 MB)**](https://github.com/Ranijuan/Layer/releases/download/colaborador-rc3-20261230/layer_0.5.1.rc3-1noble1_amd64.deb).
+2. En Archivos, abre la carpeta donde lo descargaste y elige **Abrir en una terminal**. Pega esta única línea (verifica el archivo y APT resuelve las dependencias):
 
 ```sh
-echo 'b62850faea65d470e6cb512f5c1dbabf3756f7acad5cc5b45f01c6277e06befa  layer_0.5.1.rc2-1noble1_amd64.deb' | sha256sum -c - && sudo apt install ./layer_0.5.1.rc2-1noble1_amd64.deb
+echo 'e81ae4f4db943a73b29480e7c694e7d486241101a741649678cd22f5dab66c34  layer_0.5.1.rc3-1noble1_amd64.deb' | sha256sum -c - && sudo apt install ./layer_0.5.1.rc3-1noble1_amd64.deb
 ```
 
-3. Abre **Layer** desde el menú de aplicaciones. No necesitas Rust, Cargo ni configurar dependencias manualmente. APT puede pedir conexión y tu contraseña de administrador.
+3. Abre **Layer** desde el menú de aplicaciones. No necesitas Rust, Cargo ni instalar dependencias manualmente. APT puede pedir conexión y tu contraseña de administrador.
 
-[Notas y archivos del prelanzamiento](https://github.com/Ranijuan/Layer/releases/tag/ubuntu-rc2-20261229). Solo Ubuntu 24.04 LTS x86_64 (amd64). Para desinstalar: `sudo apt remove layer`. Para actualizar, instala un nuevo .deb verificado, nunca el tarball de Arch.
+[Notas, código y hashes del prelanzamiento](https://github.com/Ranijuan/Layer/releases/tag/colaborador-rc3-20261230). Solo Ubuntu 24.04 LTS amd64. Para desinstalar: `sudo apt remove layer`. Para actualizar, instala un nuevo .deb verificado, nunca el tarball de Arch.
 
-**Estado de pruebas:** instalado y ejecutado en Ubuntu 24.04 Desktop; se verificaron la reproducción local, pausa, anterior/siguiente, cola persistente, reapertura y cierre limpio con un solo MPV. Las funciones de eliminación de archivos y detección de duplicados por nombre están temporalmente deshabilitadas en RC2. Usa copias de música de prueba.
+**Estado de pruebas:** RC3 se compiló en Ubuntu 24.04, pasó pruebas automatizadas, instalación APT y apertura en pantalla virtual. Incluye tutorial, animaciones y correcciones del colaborador. Aún faltan pruebas completas de reproducción, seek, pantalla completa, desinstalación y funcionamiento en equipos físicos. No permite el borrado de archivos de la biblioteca mientras se valida la papelera.
 
-Aún faltan pruebas completas de reproducción en línea del paquete instalado, desplazamiento temporal, restauración de pantalla completa, actualizador y desinstalación. No se ha validado todavía el portátil físico del tester ni otras distribuciones. RC2 no sustituye la versión estable. El código fuente exacto y los hashes están disponibles en su publicación.
+El [RC2 anterior](https://github.com/Ranijuan/Layer/releases/tag/ubuntu-rc2-20261229) verificó reproducción local y cierre en una VM Ubuntu GNOME. No confundas esas pruebas con comprobaciones de RC3. Los prelanzamientos no sustituyen la versión estable.
 
 ### Windows 10 / 11 (Portable)
 
@@ -126,7 +127,7 @@ El modo offline de **Descargas** desactiva la búsqueda en línea. El audio se g
 - La biblioteca local funciona sin conexión; las búsquedas y descargas en línea necesitan internet.
 - En canciones instrumentales o sin letra identificada, Layer puede consultar el enlace de YouTube guardado en el archivo y reutilizar el video descargado. Si el archivo no tiene ese enlace, no se inventa uno.
 - Usa las descargas solo para contenido que tengas derecho a guardar y respeta las condiciones de la fuente.
-- La versión principal está orientada a Arch Linux. Ubuntu 24.04 tiene un candidato experimental RC2; el paquete portable de Windows 10/11 sigue siendo experimental hasta completar sus pruebas reales.
+- La versión principal está orientada a Arch Linux. Ubuntu 24.04 tiene un candidato experimental RC3; el paquete portable de Windows 10/11 sigue siendo experimental hasta completar sus pruebas reales.
 
 ## Desarrollo
 
@@ -148,6 +149,8 @@ Las pruebas especializadas son locales por defecto. Para validar también los vi
 - **Actualizaciones integradas (experimental):** El botón de versión en la barra inferior abre **Actualizaciones de Layer**, que consulta GitHub Releases, exige y verifica sumas SHA-256, conserva tus datos y cola, y respeta instalaciones administradas por gestores de paquetes (`pacman` / rutas de sistema). La comprobación automática está desactivada por defecto.
 
 ## Documentación técnica
+
+[Índice de documentación](docs/README.md) · [Hoja de ruta](docs/ROADMAP.md)
 
 - [Auditoría VM Windows](docs/AUDIT-WINDOWS.md) · [Pruebas Windows E5/E6](docs/PRUEBAS-WINDOWS.md)
 - [Arquitectura](docs/ARCHITECTURE.md) · [Dependencias](docs/DEPENDENCIES.md) · [Windows portable](docs/WINDOWS-PORTABLE.md)
