@@ -976,3 +976,6 @@ mod playlist_write_tests {
 pub fn delete_playlist(name: &str) {
     let _ = fs::remove_file(pl_path(name));
 }
+
+#[cfg(target_os = "linux")]
+pub mod duplicates;
