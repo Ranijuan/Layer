@@ -18,6 +18,7 @@ Lista completa en el [Changelog](CHANGELOG.md).
 | Plataforma | Descarga | Notas |
 | --- | --- | --- |
 | **Arch Linux (x86_64)** | [`Layer-Linux-x86_64.tar.gz`](https://github.com/Ranijuan/Layer/releases/download/v0.5.1/Layer-Linux-x86_64.tar.gz) | Requiere `mpv`, `ffmpeg`, `yt-dlp` y `curl` |
+| **Ubuntu 24.04 LTS (amd64)** | [`Layer Ubuntu RC2 (.deb)`](https://github.com/Ranijuan/Layer/releases/tag/ubuntu-rc2-20261229) | Prelanzamiento experimental; reproducción local validada en VM |
 | **Windows 10 / 11 (x64)** | [`Layer-Windows-x64.zip`](https://github.com/Ranijuan/Layer/releases/download/v0.5.1/Layer-Windows-x64.zip) | Portable, experimental |
 
 ### Arch Linux: instalar como paquete (recomendado)
@@ -61,6 +62,23 @@ El instalador compila `layer` y lo instala como `~/.local/bin/layer`. También c
 La biblioteca predeterminada es `~/Music/Layer`; se puede seleccionar otra con `LAYER_MUSIC_DIR`. Actualmente se indexan archivos MP3 del directorio principal. Los videos descargados se guardan en `~/.cache/layer/videos`.
 
 </details>
+
+### Ubuntu 24.04 LTS (candidato RC2)
+
+Descarga el [prelanzamiento Ubuntu RC2](https://github.com/Ranijuan/Layer/releases/tag/ubuntu-rc2-20261229) para procesadores x86_64 (amd64). No necesitas instalar Rust ni compilar el programa. El paquete pesa 41 MB y APT puede descargar las dependencias estándar de Ubuntu.
+
+Descarga el archivo `layer_0.5.1.rc2-1noble1_amd64.deb` y `SHA256SUMS` en la misma carpeta. Abre una terminal allí:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+sudo apt install ./layer_0.5.1.rc2-1noble1_amd64.deb
+```
+
+Verifica que el archivo .deb aparece como **OK** antes de instalar. Después abre **Layer** desde el menú de aplicaciones o ejecuta `layer`. Para desinstalar el paquete: `sudo apt remove layer`. Para actualizar, instala un nuevo paquete .deb verificado; no uses el binario de Arch ni `pacman` en Ubuntu.
+
+**Estado de pruebas:** instalado y ejecutado en Ubuntu 24.04 Desktop; se verificaron la reproducción local, pausa, anterior/siguiente, cola persistente, reapertura y cierre limpio con un solo MPV. Las funciones de eliminación de archivos y detección de duplicados por nombre están temporalmente deshabilitadas en RC2. Usa copias de música de prueba.
+
+Aún faltan pruebas completas de reproducción en línea del paquete instalado, desplazamiento temporal, restauración de pantalla completa, actualizador y desinstalación. No se ha validado todavía el portátil físico del tester ni otras distribuciones. RC2 no sustituye la versión estable. El código fuente exacto y los hashes están disponibles en su publicación.
 
 ### Windows 10 / 11 (Portable)
 
@@ -108,7 +126,7 @@ El modo offline de **Descargas** desactiva la búsqueda en línea. El audio se g
 - La biblioteca local funciona sin conexión; las búsquedas y descargas en línea necesitan internet.
 - En canciones instrumentales o sin letra identificada, Layer puede consultar el enlace de YouTube guardado en el archivo y reutilizar el video descargado. Si el archivo no tiene ese enlace, no se inventa uno.
 - Usa las descargas solo para contenido que tengas derecho a guardar y respeta las condiciones de la fuente.
-- La versión principal está orientada a Arch Linux; el paquete portable de Windows 10/11 es experimental hasta completar pruebas en Windows real.
+- La versión principal está orientada a Arch Linux. Ubuntu 24.04 tiene un candidato experimental RC2; el paquete portable de Windows 10/11 sigue siendo experimental hasta completar sus pruebas reales.
 
 ## Desarrollo
 
