@@ -36,6 +36,7 @@ Un solo código de escritorio para Windows y Linux. Lee la [guía de contribuci�
 
 ## Créditos y licencia
 
-Layer es un proyecto de [Ranijuan](https://github.com/Ranijuan), con contribuciones y revisiones del equipo. Codex ayudó a implementar y probar el reproductor; Claude y Gemini aportaron ideas y revisiones.
+- **[Ranijuan](https://github.com/Ranijuan)** — creador y desarrollador de Layer.
+- **[ELMEWINGDELDIABLO](https://github.com/ELMEWINGDELDIABLO) (V11)** — colaborador en Windows, Linux y Android.
 
 Código bajo licencia [MIT](LICENSE). Fuentes Inter bajo [su licencia propia](assets/fonts/LICENSE.txt).
